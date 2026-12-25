@@ -195,6 +195,13 @@ object SettingsLauncher {
         return launchAttempts(context, attempts)
     }
 
+    /** Android's Usage access page, for this app where the device supports that. */
+    fun openUsageAccess(context: Context): LaunchResult = launchAttempts(context, listOf(
+        "usage page for this app" to Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, android.net.Uri.parse("package:${context.packageName}")),
+        "usage page" to Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+        "generic settings" to Intent(Settings.ACTION_SETTINGS),
+    ))
+
     fun launchApp(context: Context, app: AppEntry): String? = try {
         context.startActivity(app.launchIntent)
         null

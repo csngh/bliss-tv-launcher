@@ -19,8 +19,8 @@ android {
         applicationId = "com.example.projectorlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 74
-        versionName = "8.3"
+        versionCode = 90
+        versionName = "9.12"
     }
 
     signingConfigs {
@@ -71,7 +71,6 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.tv:tv-material:1.0.0")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
 }

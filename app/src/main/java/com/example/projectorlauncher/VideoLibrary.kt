@@ -26,7 +26,8 @@ class VideoItem(
     /** Same shape as the screen, so it fills it with no stretching, cropping or black bars. */
     fun fitsScreen(screenAspect: Float): Boolean =
         landscape && Math.abs(width.toFloat() / height - screenAspect) / screenAspect <= VideoLibrary.ASPECT_TOLERANCE
-    val is120: Boolean get() = fps >= 119f
+    /** 59.94 fps files count as 60. A rate that is not known (Android 8 never tells it) is not held against a file. */
+    val is60: Boolean get() = fps <= 0f || fps >= 59f
     /** More pixels than the screen has: heavy to decode, and a small device can run out of memory. */
     fun tooLarge(screenW: Int, screenH: Int): Boolean = width.toLong() * height > screenW.toLong() * screenH * 1.05
     val key: String get() = uri.toString()
@@ -40,7 +41,7 @@ class VideoItem(
  * video-read permission. The system folder picker is a stub on Android TV, so we list folders ourselves.
  */
 object VideoLibrary {
-    const val MAX_MS = 30_000L
+    const val MAX_MS = 120_000L
     const val GRACE_MS = 600L
     const val ASPECT_TOLERANCE = 0.02f
     const val APP_FOLDER = ""
@@ -53,17 +54,20 @@ object VideoLibrary {
     fun hasPermission(context: Context) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    /** Real screen size in pixels (landscape order). */
+    /** Wallpaper videos are 16:9, whatever size the screen reports: a bar or a notch must not change which videos are allowed. */
+    const val VIDEO_ASPECT = 16f / 9f
+
+    /** The largest wallpaper size allowed: the screen's, but never smaller than 1920x1080, in the 16:9 shape. */
     fun screenSize(context: Context): Pair<Int, Int> {
         val m = context.resources.displayMetrics
-        return maxOf(m.widthPixels, m.heightPixels) to minOf(m.widthPixels, m.heightPixels)
+        val w = maxOf(maxOf(m.widthPixels, m.heightPixels), 1920)
+        return w to Math.round(w / VIDEO_ASPECT)
     }
 
-    fun screenAspect(context: Context): Float = screenSize(context).let { it.first.toFloat() / it.second }
+    fun screenAspect(@Suppress("UNUSED_PARAMETER") context: Context): Float = VIDEO_ASPECT
 
     class Probe(val width: Int, val height: Int, val fps: Float)
 
-    /** Reads the true (rotation-corrected) size and the frame rate from the file itself. */
     private val probeCache = java.util.concurrent.ConcurrentHashMap<String, Probe>()
 
     /** Cached by file and size, so reopening a folder of 100+ clips does not read every file again. */
@@ -73,6 +77,7 @@ object VideoLibrary {
         return probeUncached(context, uri, fallbackW, fallbackH, durationMs).also { if (it.fps > 0f || it.width > 0) probeCache[key] = it }
     }
 
+    /** Reads the true (rotation-corrected) size and the frame rate from the file itself. */
     private fun probeUncached(context: Context, uri: Uri, fallbackW: Int, fallbackH: Int, durationMs: Long): Probe {
         val r = android.media.MediaMetadataRetriever()
         return try {
@@ -99,10 +104,6 @@ object VideoLibrary {
     fun folderLabel(context: Context, folder: String) =
         if (folder.startsWith(MEDIA)) folder.removePrefix(MEDIA) else appDir(context)?.path ?: "(app folder unavailable)"
 
-    /**
-     * Turns the folder a file manager returned (a document tree such as "primary:Movies/Wallpapers" or
-     * "1A2B-3C4D:Clips") into a real path. Null when it is not shared storage on this device.
-     */
     private const val STUBS = "com.android.tv.frameworkpackagestubs"
 
     /** A real handler for [intent]: never the empty placeholder some TV builds register for file picking. */
@@ -131,6 +132,10 @@ object VideoLibrary {
         }
     } catch (e: Exception) { null }
 
+    /**
+     * Turns the folder a file manager returned (a document tree such as "primary:Movies/Wallpapers" or
+     * "1A2B-3C4D:Clips") into a real path. Null when it is not shared storage on this device.
+     */
     fun treeToPath(uri: Uri): String? = try {
         val id = android.provider.DocumentsContract.getTreeDocumentId(uri)
         val volume = id.substringBefore(':')
@@ -184,10 +189,10 @@ object VideoLibrary {
     }
 }
 
-/** Opens the file manager to pick a video, skipping empty placeholder handlers. */
-class PickVideoFile : androidx.activity.result.contract.ActivityResultContract<Unit, Uri?>() {
+/** Opens the file manager to pick one file of [type], skipping empty placeholder handlers. */
+class PickFile(private val type: String) : androidx.activity.result.contract.ActivityResultContract<Unit, Uri?>() {
     override fun createIntent(context: Context, input: Unit): Intent {
-        val base = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/*")
+        val base = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type)
         val real = VideoLibrary.realHandlers(context, base)
         return when {
             real.size == 1 -> Intent(base).setClassName(real[0].activityInfo.packageName, real[0].activityInfo.name)

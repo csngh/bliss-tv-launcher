@@ -13,7 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -44,22 +43,65 @@ object Wallpapers {
     fun files(context: Context): List<File> =
         dir(context)?.listFiles { f -> f.isFile && f.extension.lowercase() in EXTENSIONS }?.sortedBy { it.name.lowercase() }.orEmpty()
 
+    /** Copies a picture the user picked into the wallpaper folder and returns its key, or null when it is not a readable picture. */
+    fun add(context: Context, uri: android.net.Uri): String? {
+        val dir = dir(context) ?: return null
+        val tmp = File(dir, "adding.tmp")
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(tmp.path, bounds)
+            val ext = when (bounds.outMimeType) { "image/jpeg" -> "jpg"; "image/png" -> "png"; "image/webp" -> "webp"; else -> return null }
+            val shown = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            // Only the plain name is used, never a path, and an existing picture is not replaced.
+            val base = (shown ?: "Picture").substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().take(60).ifEmpty { "Picture" }
+            val target = generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "$base.$ext" else "$base $it.$ext") }.first { !it.exists() }
+            if (tmp.renameTo(target)) "file:${target.name}" else null
+        } catch (e: Exception) {
+            null
+        } finally {
+            tmp.delete()
+        }
+    }
+
     fun preset(key: String): Preset = presets.firstOrNull { key == "preset:${it.id}" } ?: presets.first()
+
+    /** How a photo has to be turned or mirrored to stand upright, from the tag that cameras write. */
+    private fun upright(file: File): android.graphics.Matrix? = runCatching {
+        android.graphics.Matrix().apply {
+            when (android.media.ExifInterface(file.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+                2 -> setScale(-1f, 1f)
+                3 -> setRotate(180f)
+                4 -> setScale(1f, -1f)
+                5 -> { setRotate(90f); postScale(-1f, 1f) }
+                6 -> setRotate(90f)
+                7 -> { setRotate(270f); postScale(-1f, 1f) }
+                8 -> setRotate(270f)
+            }
+        }.takeIf { !it.isIdentity }
+    }.getOrNull()
 
     /** Decodes at roughly screen size so a 4K photo does not cost 30 MB of heap. */
     fun load(file: File, maxWidth: Int = 1920, lowMem: Boolean = false): ImageBitmap? = try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
+        val turn = upright(file)
+        // On its side, the height of the file is the width on the wall.
+        val width = if (turn != null && FloatArray(9).also(turn::getValues)[android.graphics.Matrix.MSCALE_X] == 0f) bounds.outHeight else bounds.outWidth
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= maxWidth) sample *= 2
+        while (width / (sample * 2) >= maxWidth) sample *= 2
         BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
             inSampleSize = sample
             if (lowMem) inPreferredConfig = android.graphics.Bitmap.Config.RGB_565   // half the memory
-        })?.asImageBitmap()
+        })?.let { b -> if (turn == null) b else android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, turn, true).also { if (it !== b) b.recycle() } }?.asImageBitmap()
     } catch (e: Throwable) {
         null
     }
 }
+
+/** The picture on screen, so that a second layer of it shows at once and costs nothing. */
+private var onScreen: Pair<String, java.lang.ref.WeakReference<ImageBitmap>>? = null
 
 /** Full-screen wallpaper: the chosen image, or the preset gradient underneath (also shown if the image is missing). */
 @Composable
@@ -67,27 +109,28 @@ fun WallpaperLayer(key: String, modifier: Modifier = Modifier.fillMaxSize()) {
     val context = LocalContext.current
     val resumed = rememberIsResumed()
     val low = remember { LowMem.isLow(context) }
-    // The decoded picture (about 8 MB) is released the moment another app covers the launcher.
-    val image by produceState<ImageBitmap?>(null, key, resumed) {
-        value = if (key.startsWith("file:") && resumed) {
-            withContext(Dispatchers.IO) { Wallpapers.dir(context)?.let { Wallpapers.load(File(it, key.removePrefix("file:")), lowMem = low) } }
-        } else null
+    // On small devices the decoded picture (about 8 MB) is released the moment another app covers the launcher.
+    val wanted = key.startsWith("file:") && (resumed || !low)
+    val image by produceState(onScreen?.takeIf { wanted && it.first == key }?.second?.get(), key, wanted) {
+        value = if (!wanted) null else onScreen?.takeIf { it.first == key }?.second?.get()
+            ?: withContext(Dispatchers.IO) { Wallpapers.dir(context)?.let { Wallpapers.load(File(it, key.removePrefix("file:")), lowMem = low) } }
+                ?.also { onScreen = key to java.lang.ref.WeakReference(it) }
     }
     Box(modifier.background(Wallpapers.preset(key).brush)) {
         image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }
 }
 
-/** The Midnight accent: the weighted average of the Midnight gradient, favouring its stronger colours. */
-object WallpaperAccent {
-    val midnight: Color by lazy {
-        var r = 0.0; var g = 0.0; var b = 0.0; var w = 0.0
-        val hsv = FloatArray(3)
-        for (c in Wallpapers.preset("preset:midnight").colors.map { it.toArgb() }) {
-            android.graphics.Color.colorToHSV(c, hsv)
-            val weight = (hsv[1] * hsv[1] * 2.0 + 0.02) * (0.25 + hsv[2])
-            r += android.graphics.Color.red(c) * weight; g += android.graphics.Color.green(c) * weight; b += android.graphics.Color.blue(c) * weight; w += weight
-        }
-        Color(android.graphics.Color.rgb((r / w).toInt(), (g / w).toInt(), (b / w).toInt()))
+private val pictureThumbs = object : android.util.LruCache<String, ImageBitmap>(4 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+}
+
+/** A small copy of a wallpaper picture for the gallery. */
+@Composable
+fun rememberPictureThumb(file: File): ImageBitmap? {
+    val key = "${file.path}#${file.lastModified()}"
+    val thumb by produceState(pictureThumbs.get(key), key) {
+        if (value == null) value = withContext(Dispatchers.IO) { Wallpapers.load(file, maxWidth = 320, lowMem = true) }?.also { pictureThumbs.put(key, it) }
     }
+    return thumb
 }

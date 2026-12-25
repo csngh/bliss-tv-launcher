@@ -1,19 +1,10 @@
 package com.example.projectorlauncher
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.relocation.bringIntoViewResponder
-import androidx.compose.runtime.Composable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,12 +12,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.composed
@@ -37,29 +26,102 @@ import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Surface
-import androidx.tv.material3.Text
+
+/** Inter, one variable file for every weight. Licence: assets/Inter-OFL.txt. */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+val Inter = androidx.compose.ui.text.font.FontFamily(
+    listOf(300, 400, 500, 600, 700).map {
+        androidx.compose.ui.text.font.Font(
+            R.font.inter, FontWeight(it),
+            variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(it)),
+        )
+    },
+)
+
+/** Type roles, sized to be read from across a room. Nothing a person has to read is smaller than [Detail]. */
+object Type {
+    val Credit = 13.sp    // The credit line only
+    val Detail = 16.sp    // Subtitles and values
+    val Label = 17.sp     // Buttons, chips and app names
+    val Lead = 18.sp      // Page introductions
+    val Body = 19.sp      // Row titles
+    val Date = 20.sp      // The date under the clock
+    val Group = 22.sp     // Group headings and the name of the focused dock app
+    val Title = 26.sp     // Dialog and menu titles
+    val Heading = 32.sp   // Page headings
+    val Screen = 36.sp    // Full-screen titles
+    val Display = 72.sp   // The clock
+}
+
+/** Corner roles. A nested surface uses a smaller role, so inner and outer curves stay parallel. */
+object Shape {
+    val Control = RoundedCornerShape(16.dp)    // Options inside a control, thumbnails
+    val Container = RoundedCornerShape(20.dp)  // Rows and cards
+    val Tile = RoundedCornerShape(26.dp)       // App tiles
+    val Sheet = RoundedCornerShape(28.dp)      // Dialogs and menus
+    val Dock = RoundedCornerShape(32.dp)
+    val Pill = RoundedCornerShape(50)          // Pills, buttons and switches
+}
+
+
+/**
+ * The colour themes. All are muted, because the picture is seen in a dark room. [plate] always means "you are here" and
+ * [accent] always means "on" or "selected"; nothing else uses either colour.
+ */
+enum class Palette(
+    val label: String,
+    val night: Color, val deep: Color, val glass: Color, val card: Color, val raised: Color, val line: Color,
+    val text: Color, val textSecondary: Color,
+    val plate: Color, val onPlate: Color, val onPlateSecondary: Color,
+    val accent: Color, val accentOnPlate: Color, val track: Color, val trackOnPlate: Color,
+) {
+    MIST(
+        "Mist", Color(0xFF12171F), Color(0xFF0E1218), Color(0xFF141A23), Color(0xFF1C232E), Color(0xFF28313E), Color(0xFF3A4554),
+        Color(0xFFE9EDF2), Color(0xFFA9B4C2), Color(0xFFCFDAE6), Color(0xFF18202B), Color(0xFF465364),
+        Color(0xFF8FBFB8), Color(0xFF2F6F68), Color(0xFF465262), Color(0xFF7C8896),
+    ),
+    SAGE(
+        "Sage", Color(0xFF141814), Color(0xFF101310), Color(0xFF171C18), Color(0xFF1F2620), Color(0xFF2B342D), Color(0xFF3D483F),
+        Color(0xFFECEFE8), Color(0xFFB0BAAF), Color(0xFFD9E0D2), Color(0xFF1B221C), Color(0xFF4C584D),
+        Color(0xFFC9B98F), Color(0xFF75653A), Color(0xFF4A564C), Color(0xFF7F8A80),
+    ),
+    DUSK(
+        "Dusk", Color(0xFF17151D), Color(0xFF121017), Color(0xFF1A1822), Color(0xFF232030), Color(0xFF302C3F), Color(0xFF454057),
+        Color(0xFFEEEBF2), Color(0xFFB6B0C2), Color(0xFFDCD6E6), Color(0xFF1F1B2A), Color(0xFF544E63),
+        Color(0xFFC7A2B4), Color(0xFF85526B), Color(0xFF534D66), Color(0xFF8A8398),
+    );
+
+    companion object {
+        /** The theme in use. Changing it recolours every screen at once. */
+        var current by mutableStateOf(MIST)
+        fun of(id: String) = entries.firstOrNull { it.name == id } ?: MIST
+    }
+}
 
 object Ui {
-    // Surfaces and the accent: one fixed Midnight theme (see ThemeTone).
-    val BgTop: Color get() = ThemeTone.surface(0.60f, 0.16f)
-    val BgBottom: Color get() = ThemeTone.surface(0.55f, 0.065f)
-    val Card: Color get() = ThemeTone.surface(0.50f, 0.20f)
-    val CardFocused: Color get() = ThemeTone.surface(0.55f, 0.33f)
-    val Accent: Color get() = ThemeTone.accent
-    val Good = Color(0xFF66BB6A)
-    val Bad = Color(0xFFEF5350)
-    val Warn = Color(0xFFFFC857)
-    val TextPrimary = Color(0xFFF4F6FB)
-    val TextSecondary = Color(0xFF9AA6C4)
+    val Night: Color get() = Palette.current.night
+    val Deep: Color get() = Palette.current.deep
+    val Glass: Color get() = Palette.current.glass
+    val Card: Color get() = Palette.current.card
+    val Raised: Color get() = Palette.current.raised
+    val Line: Color get() = Palette.current.line
+    val TextPrimary: Color get() = Palette.current.text
+    val TextSecondary: Color get() = Palette.current.textSecondary
+    val Plate: Color get() = Palette.current.plate
+    val OnPlate: Color get() = Palette.current.onPlate
+    val OnPlateSecondary: Color get() = Palette.current.onPlateSecondary
+    val Accent: Color get() = Palette.current.accent
+    val AccentOnPlate: Color get() = Palette.current.accentOnPlate
+    val Track: Color get() = Palette.current.track
+    val TrackOnPlate: Color get() = Palette.current.trackOnPlate
+    val Good = Color(0xFF93C7A4)
+    val Warn = Color(0xFFE0C48A)
+    val Bad = Color(0xFFE5A59E)
 }
 
 /**
@@ -206,314 +268,10 @@ fun Modifier.mouseScroll(state: ScrollableState, horizontal: Boolean = false, on
     }
 }
 
-@Composable
-fun AppBackground(content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Ui.BgTop, Ui.BgBottom))),
-    ) {
-        // Soft accent glow in the corner for depth.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        listOf(Ui.Accent.copy(alpha = 0.10f), Color.Transparent),
-                        center = androidx.compose.ui.geometry.Offset(1700f, 0f),
-                        radius = 1100f,
-                    ),
-                ),
-        )
-        content()
-    }
-}
-
-@Composable
-fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .background(color.copy(alpha = 0.18f), RoundedCornerShape(50))
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun focusBorder(radius: Int = 16) = ClickableSurfaceDefaults.border(
-    focusedBorder = Border(BorderStroke(2.dp, Ui.Accent), shape = RoundedCornerShape(radius.dp)),
-)
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun glassFocusBorder(radius: Int = 16) = ClickableSurfaceDefaults.border(
-    focusedBorder = Border(BorderStroke(2.dp, Color.White.copy(alpha = 0.9f)), shape = RoundedCornerShape(radius.dp)),
-)
-
-/** Full-width focusable row used for every setting, toggle and shortcut. */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun RowCard(
-    title: String,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    titleColor: Color = Ui.TextPrimary,
-    container: Color = Ui.Card,
-    leading: (@Composable () -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth().mouseClick(onClick = onClick),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(16.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = container,
-            contentColor = Ui.TextPrimary,
-            focusedContainerColor = Ui.CardFocused,
-            focusedContentColor = Ui.TextPrimary,
-        ),
-        border = focusBorder(),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (leading != null) {
-                leading()
-                Box(Modifier.size(16.dp))
-            }
-            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                Text(title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (subtitle != null) {
-                    Text(
-                        subtitle, color = Ui.TextSecondary, fontSize = 11.sp, lineHeight = 15.sp,
-                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-            }
-            if (trailing != null) {
-                Box(Modifier.size(16.dp))
-                trailing()
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun CircleButton(onClick: () -> Unit, requester: FocusRequester? = null, scale: Float = 1f, content: @Composable () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.mouseClick(requester, onClick).glass(CircleShape, tint = 0.22f),
-        shape = ClickableSurfaceDefaults.shape(CircleShape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Color.White,
-            focusedContainerColor = Color.White.copy(alpha = 0.22f),
-            focusedContentColor = Color.White,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, Color.White.copy(alpha = 0.7f)), shape = CircleShape),
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.32f),
-    ) {
-        Box(Modifier.padding(16.dp * scale), contentAlignment = Alignment.Center) { content() }
-    }
-}
-
-@Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text.uppercase(),
-        color = Ui.Accent,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.2.sp,
-        modifier = modifier.padding(top = 16.dp, bottom = 4.dp, start = 4.dp),
-    )
-}
-
-@Composable
-internal fun MessageBar(message: UiMessage, modifier: Modifier) {
-    val color = if (message.isError) Ui.Bad else Ui.Good
-    Box(
-        modifier
-            .padding(horizontal = 48.dp, vertical = 32.dp)
-            .background(Color(0xFF0B1020).copy(alpha = 0.96f), RoundedCornerShape(16.dp))
-            .background(color.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 24.dp, vertical = 16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).background(color, CircleShape))
-            Text(message.text, fontSize = 16.sp, color = Ui.TextPrimary, modifier = Modifier.padding(start = 16.dp))
-        }
-    }
-}
-
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun DialogButton(label: String, primary: Boolean, modifier: Modifier = Modifier, destructive: Boolean = false, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.mouseClick(onClick = onClick),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (primary) (if (destructive) Ui.Bad else Ui.Accent) else Ui.Card,
-            contentColor = if (primary) Color(0xFF06101F) else Ui.TextPrimary,
-            focusedContainerColor = if (primary) (if (destructive) Color(0xFFFF8A80) else Color.White) else Ui.CardFocused,
-            focusedContentColor = if (primary) Color(0xFF06101F) else Ui.TextPrimary,
-        ),
-        border = focusBorder(12),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
-    ) {
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun ChipButton(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.mouseClick(onClick = onClick),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) Ui.Accent.copy(alpha = 0.22f) else Ui.CardFocused.copy(alpha = 0.45f),
-            contentColor = if (selected) Ui.Accent else Ui.TextPrimary,
-            focusedContainerColor = Ui.Accent,
-            focusedContentColor = Color(0xFF06101F),
-        ),
-        border = focusBorder(12),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
-    ) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
-    }
-}
-
-
-// ---- Shared pieces added for the design brief -----------------------------------------------------------
-
-const val CREDIT = "Developed by Chetan Singh"
-
-/** Small, quiet credit line. Pinned to the very bottom of a screen by the caller. */
-@Composable
-fun CreditLine(modifier: Modifier = Modifier) {
-    Text(CREDIT, fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f), style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.7f), androidx.compose.ui.geometry.Offset(0f, 1f), 6f)), modifier = modifier)
-}
-
-/**
- * Icon tone: an icon colour and a soft tint. Every tone name now resolves to the one theme tone, taken from the
- * wallpaper, so all icons in the launcher share one colour instead of a rainbow.
- */
-class Tone(val icon: Color, val tint: Color) {
-    companion object {
-        val Blue: Tone get() = ThemeTone.tone
-        val Green: Tone get() = ThemeTone.tone
-        val Amber: Tone get() = ThemeTone.tone
-        val Violet: Tone get() = ThemeTone.tone
-        val Teal: Tone get() = ThemeTone.tone
-        val Pink: Tone get() = ThemeTone.tone
-    }
-}
-
-object ThemeTone {
-    private var hue by androidx.compose.runtime.mutableStateOf(222f)
-    private var sat by androidx.compose.runtime.mutableStateOf(0.55f)
-    var accent by androidx.compose.runtime.mutableStateOf(Color(0xFF7AB0FF))
-        private set
-
-    /** A dark surface in the theme hue: [satFactor] scales its colour strength, [value] its brightness. */
-    fun surface(satFactor: Float, value: Float): Color =
-        Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, (sat * satFactor / 0.55f).coerceIn(0.12f, 0.66f), value)))
-
-    var tone by androidx.compose.runtime.mutableStateOf(Tone(Color(0xFF6DB0F8), Color(0xFF14253B)))
-        private set
-
-    /** Bright icon colour and dark tint, in the hue (and strength) of [accent]. */
-    init { set(WallpaperAccent.midnight) }      // fixed: the look is always Midnight, whatever the wallpaper is
-
-    private fun set(from: Color) {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(from.toArgb(), hsv)
-        val strength = hsv[1].coerceIn(0.35f, 0.80f)
-        hue = hsv[0]
-        sat = strength
-        accent = Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], strength * 0.7f, 1f)))
-        val icon = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], strength * 0.75f, 1f))
-        val tint = android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], strength * 0.7f, 0.24f))
-        tone = Tone(Color(icon), Color(tint))
-    }
-}
-
-@Composable
-fun IconTile(icon: androidx.compose.ui.graphics.vector.ImageVector, tone: Tone, size: Int = 36, modifier: Modifier = Modifier) {
-    Box(modifier.size(size.dp).background(tone.tint, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-        androidx.tv.material3.Icon(icon, contentDescription = null, tint = tone.icon, modifier = Modifier.size((size * 0.56f).dp))
-    }
-}
-
-/** Icon, a short headline and one helpful sentence, for lists with nothing in them yet. */
-@Composable
-fun EmptyState(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: String, tone: Tone = Tone.Blue) {
-    Column(
-        Modifier.fillMaxWidth().background(Ui.Card.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        IconTile(icon, tone, size = 44)
-        Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Ui.TextPrimary, modifier = Modifier.padding(top = 16.dp))
-        Text(body, fontSize = 12.sp, color = Ui.TextSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-    }
-}
-
-class ConfirmSpec(val title: String, val message: String, val action: String, val destructive: Boolean = false, val onConfirm: () -> Unit)
-
-/**
- * Confirmation for hard-to-undo actions. States what will happen, asks "Do you want to continue?", and has a
- * subdued Cancel plus a confirm button named after the action. Back and a click outside both cancel.
- * Cancel holds focus first so a stray OK press cannot confirm.
- */
-@Composable
-fun ConfirmDialog(spec: ConfirmSpec, onDismiss: () -> Unit) {
-    androidx.activity.compose.BackHandler(onBack = onDismiss)
-    val cancelFocus = remember { FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).pointerInput(Unit) { detectTapGestures { onDismiss() } },
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier.width(640.dp).background(Ui.BgTop, RoundedCornerShape(28.dp)).pointerInput(Unit) { detectTapGestures { } }.padding(32.dp),
-        ) {
-            Text(spec.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ui.TextPrimary)
-            Text(spec.message, fontSize = 14.sp, color = Ui.TextSecondary, modifier = Modifier.padding(top = 8.dp))
-            Text("Do you want to continue?", fontSize = 14.sp, color = Ui.TextPrimary, modifier = Modifier.padding(top = 16.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.End) {
-                DialogButton("Cancel", primary = false, modifier = Modifier.focusRequester(cancelFocus), onClick = onDismiss)
-                Box(Modifier.width(16.dp))
-                DialogButton(spec.action, primary = true, destructive = spec.destructive) { spec.onConfirm(); onDismiss() }
-            }
-        }
-    }
-}
-
 /** Fades the top and bottom edge of a scroll area, each only while more content lies in that direction. */
 fun Modifier.fadingEdges(state: androidx.compose.foundation.gestures.ScrollableState, height: Int = 28): Modifier = composed {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val animate = remember { animationsEnabled(ctx) }
-    val top by androidx.compose.animation.core.animateFloatAsState(
-        if (state.canScrollBackward) 1f else 0f, if (animate) androidx.compose.animation.core.tween(180) else androidx.compose.animation.core.snap(), label = "fadeTop",
-    )
-    val bottom by androidx.compose.animation.core.animateFloatAsState(
-        if (state.canScrollForward) 1f else 0f, if (animate) androidx.compose.animation.core.tween(180) else androidx.compose.animation.core.snap(), label = "fadeBottom",
-    )
+    val top by animate(if (state.canScrollBackward) 1f else 0f, Motion.Quick)
+    val bottom by animate(if (state.canScrollForward) 1f else 0f, Motion.Quick)
     this
         .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .drawWithContent {
@@ -531,23 +289,6 @@ fun Modifier.fadingEdges(state: androidx.compose.foundation.gestures.ScrollableS
         }
 }
 
-/** False when the system "remove animations" setting is on; animations then snap instead of easing. */
-fun animationsEnabled(context: android.content.Context): Boolean =
-    android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
-
-
-/** A small on/off switch. The whole row is the button, so this only shows the state. */
-@Composable
-fun ToggleSwitch(on: Boolean) {
-    val knob by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, androidx.compose.animation.core.tween(160), label = "knob")
-    val track by androidx.compose.animation.animateColorAsState(if (on) Ui.Accent else Ui.TextSecondary.copy(alpha = 0.35f), androidx.compose.animation.core.tween(160), label = "track")
-    Box(Modifier.size(width = 48.dp, height = 28.dp).background(track, RoundedCornerShape(14.dp)).padding(3.dp)) {
-        Box(
-            Modifier.size(22.dp).graphicsLayer { translationX = knob * 20.dp.toPx() }
-                .background(if (on) Color(0xFF06101F) else Color.White, androidx.compose.foundation.shape.CircleShape),
-        )
-    }
-}
 
 /**
  * How a list reveals the focused item: the way Android's own lists do. An item that is already inside

@@ -8,6 +8,9 @@ import android.content.SharedPreferences
  * before the user storage is unlocked.
  */
 class Prefs(context: Context) {
+    private val resolver = context.applicationContext?.contentResolver ?: context.contentResolver
+    private fun bootCount() = android.provider.Settings.Global.getInt(resolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+
     private val sp: SharedPreferences =
         context.createDeviceProtectedStorageContext().getSharedPreferences("launcher_prefs", Context.MODE_PRIVATE)
 
@@ -86,13 +89,14 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("show_stats", true)
         set(v) = sp.edit().putBoolean("show_stats", v).apply()
 
-    /** Set when an app is opened from All apps; the launcher shows All apps again when it comes back. */
+    /** Set when an app is opened from All apps; the launcher shows All apps again when it comes back.
+     *  Kept with the boot count, so a projector that was switched off starts on the home screen. */
     var returnToApps: Boolean
-        get() = sp.getBoolean("return_to_apps", false)
-        set(v) = sp.edit().putBoolean("return_to_apps", v).apply()
+        get() = sp.getInt("return_to_apps_boot", Int.MIN_VALUE) == bootCount()
+        set(v) = sp.edit().remove("return_to_apps").apply { if (v) putInt("return_to_apps_boot", bootCount()) else remove("return_to_apps_boot") }.apply()
 
-    /** Only offer videos that run at 120 fps or more. */
-    var videoOnly120: Boolean
+    /** Only offer videos that run at 60 fps or more. The stored key is older than the limit and keeps the choice made. */
+    var videoOnly60: Boolean
         get() = sp.getBoolean("video_only_120", false)
         set(v) = sp.edit().putBoolean("video_only_120", v).apply()
 
@@ -109,6 +113,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("video_pause_active", false)
         set(v) = sp.edit().putBoolean("video_pause_active", v).apply()
 
+    /** The picture fades to a faint trace of colour while the video is paused and back to full colour on play. */
+    var videoColorFade: Boolean
+        get() = sp.getBoolean("video_color_fade", true)
+        set(v) = sp.edit().putBoolean("video_color_fade", v).apply()
+
     /** Ease the video down to a stop and back up to speed; when off it stops and starts at once. */
     var videoSmoothPause: Boolean
         get() = sp.getBoolean("video_smooth_pause", true)
@@ -124,10 +133,43 @@ class Prefs(context: Context) {
         get() = sp.getString("video_folder", VideoLibrary.APP_FOLDER) ?: VideoLibrary.APP_FOLDER
         set(v) = sp.edit().putString("video_folder", v).apply()
 
-    /** Seconds without input before the home screen hides its icons over a video wallpaper; 0 = never. */
+    /** Seconds without input before the home screen hides its icons; 0 = never. */
     var idleSeconds: Int
         get() = sp.getInt("idle_seconds", 60)
         set(v) = sp.edit().putInt("idle_seconds", v).apply()
+
+    /** Keep a clock on the picture after the icons have faded out. */
+    var idleClock: Boolean
+        get() = sp.getBoolean("idle_clock", true)
+        set(v) = sp.edit().putBoolean("idle_clock", v).apply()
+
+    /** Colour theme, by [Palette] name. */
+    var palette: String
+        get() = sp.getString("palette", Palette.MIST.name) ?: Palette.MIST.name
+        set(v) = sp.edit().putString("palette", v).apply()
+
+    /** Whether Bliss animates, by [AnimationChoice] name. */
+    var animations: String
+        get() = sp.getString("animations", AnimationChoice.AUTO.name) ?: AnimationChoice.AUTO.name
+        set(v) = sp.edit().putString("animations", v).apply()
+
+    /** All apps shows the most recently used apps first instead of A to Z. */
+    var appsByRecent: Boolean
+        get() = sp.getBoolean("apps_by_recent", false)
+        set(v) = sp.edit().putBoolean("apps_by_recent", v).apply()
+
+    /** False until the first start guide is finished or skipped. An installation that already holds settings never sees it. */
+    var welcomed: Boolean
+        get() {
+            if (!sp.contains("welcomed")) welcomed = sp.all.keys.any { it != "last_boot_id" }
+            return sp.getBoolean("welcomed", false)
+        }
+        set(v) = sp.edit().putBoolean("welcomed", v).apply()
+
+    /** Steps of the first start guide already done. */
+    var guideDone: Set<String>
+        get() = (sp.getString("guide_done", "") ?: "").split(',').filter { it.isNotBlank() }.toSet()
+        set(v) = sp.edit().putString("guide_done", v.joinToString(",")).apply()
 
     /** Wall-clock millis; keep-home does nothing until then. */
     var pausedUntil: Long

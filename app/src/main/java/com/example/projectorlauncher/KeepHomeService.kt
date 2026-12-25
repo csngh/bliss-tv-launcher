@@ -36,7 +36,9 @@ class KeepHomeService : Service() {
     private val recentLaunches = ArrayDeque<Long>()
     private var status = ""
     private var bootPending = false
+        set(v) { field = v; booting = v }
     private var bootAttempts = 0
+    private var attemptedAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -62,6 +64,7 @@ class KeepHomeService : Service() {
 
     override fun onDestroy() {
         running = false
+        bootPending = false
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -85,7 +88,7 @@ class KeepHomeService : Service() {
 
     private fun beginBootLaunch() {
         val id = bootId()
-        if (bootPending || (id != -1 && id == prefs.lastBootId)) return
+        if (bootPending || (id != -1 && id == prefs.lastBootId)) { booting = bootPending; return }
         bootPending = true
         bootAttempts = 0
         setStatus("Starting the launcher after boot")
@@ -96,6 +99,7 @@ class KeepHomeService : Service() {
     private fun tryBootLaunch() {
         if (!prefs.enabled) { bootPending = false; return }
         bootAttempts++
+        attemptedAt = SystemClock.elapsedRealtime()
         try {
             startActivity(KeepHome.mainActivityIntent(this))
         } catch (e: Exception) {
@@ -103,14 +107,17 @@ class KeepHomeService : Service() {
         }
         // startActivity does not throw when Android silently blocks it, so check the result.
         handler.postDelayed({
-            if (MainActivity.visible) {
+            // It counts even if another app was opened from it in the meantime.
+            if (MainActivity.visible || MainActivity.shownAt >= attemptedAt) {
                 prefs.lastBootId = bootId()
                 bootPending = false
             } else if (bootAttempts < BOOT_ATTEMPTS) {
                 tryBootLaunch()
             } else {
                 bootPending = false
-                setStatus("Unable to start at boot. Please grant Display over other apps")
+                // A notification of its own: the one of this service goes away with the service.
+                getSystemService(NotificationManager::class.java).notify(NOTIF_ID + 2, buildNotification(
+                    if (KeepHome.canDrawOverlays(this)) "Unable to open at start-up." else "Unable to open at start-up. Please allow Display over other apps in Settings, Start-up.", ongoing = false))
             }
         }, 2_500)
     }
@@ -119,10 +126,10 @@ class KeepHomeService : Service() {
         val stock = prefs.stockPackage
         val now = System.currentTimeMillis()
         when {
-            stock.isEmpty() -> return setStatus("Please set the stock launcher package in Launcher settings")
-            KeepHome.isProtected(this, stock) -> return setStatus("$stock is protected. Please pick the actual stock launcher")
-            !KeepHome.hasUsageAccess(this) -> return setStatus("Requires Usage access permission")
-            !KeepHome.canDrawOverlays(this) -> return setStatus("Requires Display over other apps permission")
+            stock.isEmpty() -> return setStatus("Please select the original launcher in Settings, Start-up")
+            KeepHome.isProtected(this, stock) -> return setStatus("$stock belongs to the system. Please select the original launcher")
+            !KeepHome.hasUsageAccess(this) -> return setStatus("Please allow Usage access in Settings, Start-up")
+            !KeepHome.canDrawOverlays(this) -> return setStatus("Please allow Display over other apps in Settings, Start-up")
         }
 
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
@@ -147,7 +154,7 @@ class KeepHomeService : Service() {
             // Something is fighting us: give up rather than risk locking the user out.
             prefs.keepOnTop = false
             getSystemService(NotificationManager::class.java)
-                .notify(NOTIF_ID + 1, buildNotification("Keep-home was disabled after repeated relaunches", ongoing = false))
+                .notify(NOTIF_ID + 1, buildNotification("Return to Bliss was switched off after repeated returns", ongoing = false))
             stopSelf()
             return
         }
@@ -161,7 +168,7 @@ class KeepHomeService : Service() {
     }
 
     private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "Keep launcher on top", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL_ID, "Return to Bliss", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -176,8 +183,10 @@ class KeepHomeService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Bliss Launcher is active")
+            .setContentTitle(if (ongoing) "Bliss Launcher is active" else "Bliss Launcher")
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(!ongoing)
             .setContentIntent(open)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
@@ -186,6 +195,8 @@ class KeepHomeService : Service() {
     }
 
     companion object {
+        /** True from the start-up signal until the launcher was seen, or the attempts ran out. */
+        @Volatile var booting = false
         const val EXTRA_BOOT_LAUNCH = "boot_launch"
         private const val BOOT_ATTEMPTS = 3
         private const val TAG = "KeepHomeService"

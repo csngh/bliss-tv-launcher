@@ -27,3 +27,15 @@ captures/
 *.log
 *.tmp
 *.swp
+
+# Private work log
+session.md
+
+# Design drafts
+design/
+
+# Environment files, caches and dependency folders
+.env
+.env.*
+.cache/
+node_modules/

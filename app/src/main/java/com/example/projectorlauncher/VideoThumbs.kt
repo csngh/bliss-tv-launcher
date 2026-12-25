@@ -18,9 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Small video thumbnails (about 130 x 74), loaded on demand into a 2 MB cache. */
+/** Gallery thumbnails, loaded on demand into a 4 MB cache. */
 object VideoThumbs {
-    private val cache = object : LruCache<String, ImageBitmap>(2 * 1024 * 1024) {
+    private val cache = object : LruCache<String, ImageBitmap>(4 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
 
@@ -28,7 +28,7 @@ object VideoThumbs {
 
     fun load(context: Context, v: VideoItem): ImageBitmap? {
         cache.get(v.key)?.let { return it }
-        val size = Size(160, 90)
+        val size = Size(320, 180)
         val bmp: Bitmap? = try {
             if (v.uri.scheme == "file") {
                 val path = v.uri.path ?: return null
@@ -40,6 +40,28 @@ object VideoThumbs {
         } catch (e: Exception) { null }
         return bmp?.asImageBitmap()?.also { cache.put(v.key, it) }
     }
+
+    /** One frame, read from the file. Slow: never on the main thread. */
+    fun frame(context: Context, key: String, full: Boolean, at: Long): ImageBitmap? {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(context, android.net.Uri.parse(key))
+            // Half a millisecond on: positions are rounded down, and the frame before must not be nearer.
+            val us = if (at <= 0L) 0L else at * 1000 + 500
+            val how = if (at <= 0L) android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC else android.media.MediaMetadataRetriever.OPTION_CLOSEST
+            (if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(us, how, if (full) 1920 else 960, if (full) 1080 else 540) else r.getFrameAtTime(us, how))?.asImageBitmap()
+        } catch (e: Exception) { null } finally { r.release() }
+    }
+}
+
+/** The frame of a selected video [at] so many milliseconds, small for the preview in Settings or [full] size. Null while it loads or if it cannot be read. */
+@Composable
+fun rememberVideoFrame(key: String?, full: Boolean = false, at: Long = 0L): ImageBitmap? {
+    val context = LocalContext.current.applicationContext
+    val frame by androidx.compose.runtime.produceState<ImageBitmap?>(null, key) {
+        value = if (key == null) null else withContext(Dispatchers.IO) { VideoThumbs.frame(context, key, full, at) }
+    }
+    return frame
 }
 
 @Composable

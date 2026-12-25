@@ -1,104 +1,86 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.example.projectorlauncher
 
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.layout.ParentDataModifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
+import android.text.format.DateFormat as SystemDateFormat
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.material.icons.filled.Info
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.filter
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.Lifecycle
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Surface
+import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalTextStyle
+import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 internal class UiMessage(val text: String, val isError: Boolean)
 
@@ -110,19 +92,16 @@ object HomeFocus {
     @Volatile var clearedAt: Long = 0L
 }
 
-private fun Modifier.trackHomeFocus(key: String): Modifier =
-    onFocusChanged { if (it.hasFocus) {
-            HomeFocus.key = key
-            // Focus changes during the hand-off to the invisible holder must not undo the clear.
-            if (android.os.SystemClock.uptimeMillis() - HomeFocus.clearedAt > 400) HomeFocus.cleared = false
-        } }
-
-/** Even darkening of the wallpaper behind All apps. */
-const val DRAWER_DIM = 0.25f
-
 const val MAX_DOCK = 6
 
-private enum class Screen { HOME, APPS, SETTINGS, DOCK }
+/** The size every screen is drawn for. The interface is scaled so that it fits, whatever density the projector reports. */
+private const val DESIGN_WIDTH = 1280f
+private const val DESIGN_HEIGHT = 720f
+
+private enum class Screen { WELCOME, HOME, APPS, SETTINGS, DOCK }
+
+/** An app whose menu is open, and where its tile is on screen. */
+private class OpenMenu(val app: AppEntry, val anchor: Rect, val fromDock: Boolean)
 
 internal fun messageFor(label: String, result: LaunchResult): UiMessage? = when (result) {
     is LaunchResult.Opened -> if (result.skipped.isEmpty()) null else UiMessage(
@@ -135,25 +114,54 @@ internal fun messageFor(label: String, result: LaunchResult): UiMessage? = when 
     )
 }
 
+/** Theme, font and scale for everything the launcher draws. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun LauncherApp(homePresses: Int) {
+internal fun BlissTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme()) {
-        val context = LocalContext.current
+        BoxWithConstraints(Modifier.fillMaxSize().background(Ui.Night)) {
+            val scale = minOf(constraints.maxWidth / DESIGN_WIDTH, constraints.maxHeight / DESIGN_HEIGHT)
+            CompositionLocalProvider(
+                LocalDensity provides Density(scale.coerceAtLeast(0.1f), 1f),
+                LocalTextStyle provides BaseText,
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+fun LauncherApp(homePresses: Int) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context).also { Palette.current = Palette.of(it.palette); Motion.choice = AnimationChoice.of(it.animations); Motion.refresh(context) } }
+    val resumed = rememberIsResumed()
+    LaunchedEffect(resumed) { if (resumed) Motion.refresh(context) }
+    BlissTheme {
         val apps by rememberInstalledApps()
-        val prefs = remember { Prefs(context) }
         var wallpaper by remember { mutableStateOf(prefs.wallpaper) }
         var hiddenApps by remember { mutableStateOf(prefs.hiddenApps) }
-        var menuApp by remember { mutableStateOf<AppEntry?>(null) }
+        var menu by remember { mutableStateOf<OpenMenu?>(null) }
         var dockPackages by remember { mutableStateOf(prefs.dockApps.take(MAX_DOCK)) }
         val dockApps = remember(apps, dockPackages) { dockPackages.mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } } }
-        var screen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (prefs.returnToApps) Screen.APPS else Screen.HOME) }
-        val hostView = LocalView.current
+        var screen by rememberSaveable { mutableStateOf(if (!prefs.welcomed) Screen.WELCOME else if (prefs.returnToApps) Screen.APPS else Screen.HOME) }
+        var section by rememberSaveable { mutableStateOf(Section.HOME) }
+        var liftedApp by remember { mutableStateOf<String?>(null) }     // the app picked up when Arrange dock opens
+        var dockFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
+        var byRecent by remember { mutableStateOf(prefs.appsByRecent) }
+        var guideDone by remember { mutableStateOf(prefs.guideDone) }
         var message by remember { mutableStateOf<UiMessage?>(null) }
+        // The screen that was there last, until the next one has fully come in.
+        var settled by remember { mutableStateOf(screen) }
+        val video = remember(screen) { prefs.videoEnabled && prefs.videoSources.isNotEmpty() }
+
+        // Until the guide is finished, everything it opens leads back to it.
+        fun home() { prefs.returnToApps = false; menu = null; screen = if (prefs.welcomed) Screen.HOME else Screen.WELCOME }
+        fun saveDock(packages: List<String>) { dockPackages = packages.distinct().take(MAX_DOCK); prefs.dockApps = dockPackages }
+        fun arrange(from: Screen, lifted: String? = null) { dockFrom = from; liftedApp = lifted; screen = Screen.DOCK }
 
         // A launcher is the root of the task: Back never leaves it.
-        BackHandler(enabled = screen != Screen.HOME) { prefs.returnToApps = false; screen = Screen.HOME }
-        LaunchedEffect(homePresses) { if (homePresses > 0) { prefs.returnToApps = false; screen = Screen.HOME } }
+        BackHandler { home() }
+        LaunchedEffect(homePresses) { if (homePresses > 0) home() }
         LaunchedEffect(message) {
             if (message != null) {
                 delay(10_000)
@@ -163,10 +171,25 @@ fun LauncherApp(homePresses: Int) {
         val onResult: (String, LaunchResult) -> Unit = { label, result -> messageFor(label, result)?.let { message = it } }
 
         Box(Modifier.fillMaxSize()) {
-        AppBackground {
-            when (screen) {
+            Backdrop(screen, settled, prefs, wallpaper)
+            Swap(screen, onSettled = { settled = it }) { shown -> when (shown) {
+                Screen.WELCOME -> WelcomeScreen(
+                    wallpaper = wallpaper, done = guideDone, dockCount = dockApps.size,
+                    onStep = { step ->
+                        guideDone = guideDone + step; prefs.guideDone = guideDone
+                        when (step) {
+                            GUIDE_WALLPAPER -> { section = Section.WALLPAPER; screen = Screen.SETTINGS }
+                            GUIDE_DOCK -> arrange(Screen.WELCOME)
+                            else -> { section = Section.STARTUP; screen = Screen.SETTINGS }
+                        }
+                    },
+                    onFinish = { prefs.welcomed = true; home() },
+                )
                 Screen.SETTINGS -> LauncherSettingsScreen(
-                    onClose = { screen = Screen.HOME },
+                    section = section, onSection = { section = it },
+                    apps = apps, dockApps = dockApps,
+                    onArrangeDock = { arrange(Screen.SETTINGS) },
+                    onClose = { home() },
                     onResult = onResult,
                     hiddenApps = hiddenApps,
                     onHiddenApps = { hiddenApps = it; prefs.hiddenApps = it },
@@ -174,13 +197,11 @@ fun LauncherApp(homePresses: Int) {
                     onWallpaper = { wallpaper = it; prefs.wallpaper = it },
                     onNotice = { text, isError -> message = UiMessage(text, isError) },
                 )
-                Screen.DOCK -> DockPickerScreen(
-                    apps = apps,
-                    selected = dockPackages,
-                    wallpaper = wallpaper,
+                Screen.DOCK -> ArrangeDockScreen(
+                    apps = apps, dock = dockPackages, lifted = liftedApp, wallpaper = wallpaper, video = video,
+                    onDock = { saveDock(it) },
                     onNotice = { text -> message = UiMessage(text, true) },
-                    onDone = { dockPackages = it.take(MAX_DOCK); prefs.dockApps = dockPackages; screen = Screen.HOME },
-                    onCancel = { screen = Screen.HOME },
+                    onClose = { if (dockFrom == Screen.SETTINGS) screen = Screen.SETTINGS else home() },
                 )
                 Screen.APPS -> AllAppsScreen(
                     apps = apps.let { real ->
@@ -188,65 +209,79 @@ fun LauncherApp(homePresses: Int) {
                         val demo = if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) prefs.demoApps else 0
                         if (demo <= 0 || real.isEmpty()) real else List(demo) { i -> real[i % real.size].let { AppEntry("${it.packageName}#$i", "${it.label} ${i + 1}", it.launchIntent) } }
                     }.filter { it.packageName !in hiddenApps },
-                    wallpaper = if (prefs.videoEnabled && prefs.drawerStatic) "preset:midnight" else wallpaper,
-                    videoSources = remember(screen) { if (prefs.videoEnabled && !prefs.drawerStatic) prefs.videoSources else emptyList() },
-                    videoSpeed = remember(screen) { prefs.videoSpeed },
-                    menuOpen = menuApp != null,
+                    wallpaper = wallpaper,
+                    video = video,
+                    menuOpen = menu != null,
+                    byRecent = byRecent,
+                    onByRecent = { recent ->
+                        if (recent && !KeepHome.hasUsageAccess(context)) {
+                            message = UiMessage("Please allow Usage access for Bliss Launcher, then select Recently used again.", false)
+                            prefs.returnToApps = true
+                            (SettingsLauncher.openUsageAccess(context) as? LaunchResult.Failed)?.let { onResult("Usage access", it) }
+                        } else { byRecent = recent; prefs.appsByRecent = recent }
+                    },
                     onOpenApp = { app ->
                         prefs.returnToApps = true      // coming back from the app lands here again, even if the launcher is recreated
                         SettingsLauncher.launchApp(context, app)?.let { message = UiMessage(it, true) }
                     },
-                    onAppMenu = { menuApp = it },
-                    onClose = { prefs.returnToApps = false; screen = Screen.HOME },
+                    onAppMenu = { app, bounds -> menu = OpenMenu(app, bounds, fromDock = false) },
+                    onClose = { home() },
                 )
                 Screen.HOME -> HomeScreen(
                     apps = dockApps,
-                    status = remember(screen) { homeStatus(context) },
                     wallpaper = wallpaper,
-                    videoSources = remember(screen) { if (prefs.videoEnabled) prefs.videoSources else emptyList() },
-                    idleSeconds = remember(screen) { prefs.idleSeconds },
-                    videoSpeed = remember(screen) { prefs.videoSpeed },
-                    pauseWhenActive = remember(screen) { prefs.videoPauseWhenActive },
-                    smoothPause = remember(screen) { prefs.videoSmoothPause },
-                    showStats = remember(screen) { prefs.showStats },
-                    dockScale = remember(screen) { prefs.dockScale },
-                    topScale = remember(screen) { prefs.topScale },
+                    hasVideo = video,
+                    idleSeconds = remember(shown) { prefs.idleSeconds },
+                    idleClock = remember(shown) { prefs.idleClock },
+                    showStats = remember(shown) { prefs.showStats },
+                    dockScale = remember(shown) { prefs.dockScale },
+                    topScale = remember(shown) { prefs.topScale },
+                    menuOpen = menu != null,
+                    current = screen == Screen.HOME,
                     onOpenApp = { app -> SettingsLauncher.launchApp(context, app)?.let { message = UiMessage(it, true) } },
-                    onSettings = { screen = Screen.SETTINGS },
+                    onAppMenu = { app, bounds -> menu = OpenMenu(app, bounds, fromDock = true) },
+                    onSettings = { section = Section.HOME; screen = Screen.SETTINGS },
                     onApps = { screen = Screen.APPS },
-                    onEditDock = { screen = Screen.DOCK },
+                    onAddApps = { arrange(Screen.HOME) },
                     onQuick = { label ->
                         UTILITY_BUTTONS.firstOrNull { it.label == label }?.let { onResult(it.label, SettingsLauncher.launch(context, it)) }
                     },
                 )
-            }
-            menuApp?.let { app ->
-                AppMenu(
-                    app,
-                    onInfo = {
-                        prefs.returnToApps = true
-                        onResult("App info for ${app.label}", SettingsLauncher.openAppInfo(context, app))
-                    },
-                    onHide = {
-                        hiddenApps = hiddenApps + app.packageName
+            } }
+            Appear(menu) { open, progress, closing ->
+                val app = open.app
+                val pkg = app.packageName
+                val pinned = pkg in dockPackages
+                val inDock = "${dockApps.size} of $MAX_DOCK places are in use"
+                val items = buildList {
+                    add(MenuItem(QuickIcons.Open, "Open", "Start the app") {
+                        if (!open.fromDock) prefs.returnToApps = true
+                        SettingsLauncher.launchApp(context, app)?.let { message = UiMessage(it, true) }
+                    })
+                    if (open.fromDock) add(MenuItem(QuickIcons.Move, "Move", "Change its place in the dock") { arrange(Screen.HOME, pkg) })
+                    if (pinned) add(MenuItem(QuickIcons.Dock, "Remove from dock", inDock) { saveDock(dockPackages - pkg) })
+                    else add(MenuItem(QuickIcons.Dock, "Add to dock", inDock) {
+                        if (dockApps.size >= MAX_DOCK) message = UiMessage("The dock is full. Please remove an app from it first.", true)
+                        else { saveDock(dockApps.map { it.packageName } + pkg); message = UiMessage("${app.label} was added to the dock.", false) }
+                    })
+                    if (pkg !in hiddenApps) add(MenuItem(QuickIcons.Hide, "Hide from All apps", "Restore it later in Settings, Apps") {
+                        hiddenApps = hiddenApps + pkg
                         prefs.hiddenApps = hiddenApps
-                        message = UiMessage("${app.label} is hidden. It can be restored under Launcher settings, Hidden apps.", false)
-                    },
-                    onDismiss = { menuApp = null },
-                )
+                        message = UiMessage("${app.label} is hidden. It can be restored in Settings, Apps.", false)
+                    })
+                    // Disabling is Android's own page: an app cannot silently disable another one.
+                    add(MenuItem(QuickIcons.Info, "App info", "Uninstall, force stop, clear data") {
+                        if (!open.fromDock) prefs.returnToApps = true
+                        onResult("App info for ${app.label}", SettingsLauncher.openAppInfo(context, app))
+                    })
+                }
+                // What was chosen can change an entry, for example Add to dock. The menu closes as it was.
+                val kept = remember { arrayOf(items) }
+                if (!closing) kept[0] = items
+                AppMenu(app, open.anchor, kept[0], progress, closing) { menu = null }
             }
-            message?.let { MessageBar(it, Modifier.align(Alignment.BottomCenter)) }
+            Appear(message) { it, progress, _ -> MessageBar(it, Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = progress() }.grow(progress)) }
         }
-        }
-    }
-}
-
-private fun homeStatus(context: android.content.Context): String? {
-    val prefs = Prefs(context)
-    return when {
-        !prefs.enabled -> "Automation off"
-        prefs.keepOnTop -> "Keep-home on"
-        else -> null
     }
 }
 
@@ -264,45 +299,117 @@ private fun rememberNow(): Date {
     return now
 }
 
-private val TextShadow = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 2f), 10f))
-/** Heavier halo for text that sits directly on the wallpaper with no panel behind it. */
-private val StrongShadow = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 1f), Offset(0f, 0f), 22f))
+/** The time as the device shows it: "8:31" and "PM", or "20:31" and nothing. */
+private fun clockParts(context: android.content.Context, now: Date): Pair<String, String> =
+    if (SystemDateFormat.is24HourFormat(context)) SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) to ""
+    else SimpleDateFormat("h:mm", Locale.getDefault()).format(now) to SimpleDateFormat("a", Locale.getDefault()).format(now)
+
+/** Clock, date and the optional readout. Also used by the preview in Settings. */
+@Composable
+internal fun HomeClock(now: Date, statsLine: String?, scale: Float, modifier: Modifier = Modifier) {
+    val (time, half) = clockParts(LocalContext.current, now)
+    Column(modifier) {
+        Row {
+            Text(time, fontSize = Type.Display * scale, fontWeight = FontWeight.Light, color = Ui.TextPrimary, style = OnWallpaper, maxLines = 1, modifier = Modifier.alignByBaseline())
+            if (half.isNotEmpty()) Text(half, fontSize = Type.Title * scale, color = Ui.TextPrimary, style = OnWallpaper, maxLines = 1, modifier = Modifier.padding(start = 12.dp * scale).alignByBaseline())
+        }
+        Text(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now), fontSize = Type.Date * scale, fontWeight = FontWeight.Medium, color = Ui.TextPrimary, style = OnWallpaper, maxLines = 1)
+        // The line always takes its space, so nothing beside it moves when the numbers arrive.
+        if (statsLine != null) Text(statsLine, fontSize = Type.Detail * scale, fontWeight = FontWeight.Medium, color = Ui.TextPrimary.copy(alpha = 0.8f), style = OnWallpaper, maxLines = 1, modifier = Modifier.padding(top = 6.dp * scale))
+    }
+}
+
+/** Soft shades behind the clock, the buttons and the dock, so light text stays readable on a bright wallpaper. */
+@Composable
+internal fun HomeShades() {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().height(240.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(listOf(Ui.Deep.copy(alpha = 0.55f), Color.Transparent))))
+        Box(Modifier.fillMaxWidth().height(280.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Ui.Deep.copy(alpha = 0.60f)))))
+    }
+}
+
+/**
+ * The wallpaper behind every screen. It stays in place while screens change over it, so the picture never goes dark or jumps.
+ * [settled] is the screen that was there before, until [screen] has fully come in: a decoder starts and stops only then.
+ */
+@Composable
+private fun Backdrop(screen: Screen, settled: Screen, prefs: Prefs, wallpaper: String) {
+    val sources = remember(screen) { if (prefs.videoEnabled) prefs.videoSources else emptyList() }
+    if (sources.isEmpty()) { WallpaperLayer(wallpaper); return }
+    val still = remember(screen) { prefs.drawerStatic }
+    val pauses = remember(screen) { prefs.videoPauseWhenActive }
+    val live = settled == Screen.HOME || (settled == Screen.APPS && !still)
+    val moving = when (screen) { Screen.HOME -> !pauses || IdleState.idle; Screen.APPS -> !still; else -> false }
+    // Opaque black underneath so nothing of the launcher's own background shows through while one video dissolves into the next.
+    Box(Modifier.fillMaxSize().background(Color.Black))
+    VideoWallpaper(
+        sources, remember(screen) { prefs.videoSpeed }, active = moving,
+        // Leaving for another screen stops at once: there is nobody left to watch it slow down.
+        smooth = remember(screen) { prefs.videoSmoothPause } && (moving || screen == Screen.HOME),
+        colorFade = remember(screen) { prefs.videoColorFade } && pauses, fallback = wallpaper, live = live,
+    )
+}
 
 @Composable
 private fun HomeScreen(
     apps: List<AppEntry>,
-    status: String?,
     wallpaper: String,
-    videoSources: List<String>,
+    hasVideo: Boolean,
     idleSeconds: Int,
-    videoSpeed: Float,
-    pauseWhenActive: Boolean,
-    smoothPause: Boolean,
+    idleClock: Boolean,
     showStats: Boolean,
     dockScale: Float,
     topScale: Float,
+    menuOpen: Boolean,
+    current: Boolean,
     onOpenApp: (AppEntry) -> Unit,
+    onAppMenu: (AppEntry, Rect) -> Unit,
     onSettings: () -> Unit,
     onApps: () -> Unit,
-    onEditDock: () -> Unit,
+    onAddApps: () -> Unit,
     onQuick: (String) -> Unit,
 ) {
     val now = rememberNow()
     val requesters = remember { HashMap<String, FocusRequester>() }
     val requesterFor: (String) -> FocusRequester = { requesters.getOrPut(it) { FocusRequester() } }
-    // Put focus back on the item that was last used; fall back to the first dock app (or the add/edit tile).
-    val restoreFocus: suspend () -> Unit = {
-        androidx.compose.runtime.withFrameNanos { }
-        val saved = HomeFocus.key
-        val fallback = if (apps.isNotEmpty()) "dock:${apps.first().packageName}" else "edit"
-        runCatching { requesterFor(if (saved in requesters && (!saved.startsWith("dock:") || apps.any { "dock:${it.packageName}" == saved })) saved else fallback).requestFocus() }
+    var focusedKey by remember { mutableStateOf("") }
+    fun Modifier.track(key: String): Modifier = onFocusChanged {
+        if (it.hasFocus) {
+            focusedKey = key
+            HomeFocus.key = key
+            // Focus changes during the hand-off to the invisible holder must not undo the clear.
+            if (android.os.SystemClock.uptimeMillis() - HomeFocus.clearedAt > 400) HomeFocus.cleared = false
+        } else if (focusedKey == key) focusedKey = ""
     }
+    // Put focus back on the item that was last used; fall back to the first dock app (or All apps).
+    // While this screen fades out, the next one already holds the focus and must keep it.
+    val here by rememberUpdatedState(current)
+    val restoreFocus: suspend () -> Unit = restore@{
+        androidx.compose.runtime.withFrameNanos { }
+        if (!here) return@restore
+        val saved = HomeFocus.key
+        val fallback = if (apps.isNotEmpty()) "dock:${apps.first().packageName}" else "apps"
+        val valid = saved in requesters && (!saved.startsWith("dock:") || apps.any { "dock:${it.packageName}" == saved }) && (saved != "add" || apps.isEmpty())
+        runCatching { requesterFor(if (valid) saved else fallback).requestFocus() }
+    }
+    val currentRestore by rememberUpdatedState(restoreFocus)
     LaunchedEffect(apps.isNotEmpty()) { restoreFocus() }
+    // The highlighted app was uninstalled while the dock was showing.
+    LaunchedEffect(apps) {
+        val key = HomeFocus.key
+        if (!menuOpen && !HomeFocus.cleared && key.startsWith("dock:") && apps.none { "dock:${it.packageName}" == key }) restoreFocus()
+    }
+    // The menu held focus while it was open; give it back to the app, or to a neighbour if the app left the dock.
+    var menuWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(menuOpen) {
+        if (menuWasOpen && !menuOpen) { delay(60); restoreFocus() }
+        menuWasOpen = menuOpen
+    }
     // Returning from another app leaves the window without focus; put it back when we resume.
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     DisposableEffect(owner) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) scope.launch { restoreFocus() } }
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) scope.launch { currentRestore() } }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
@@ -311,13 +418,11 @@ private fun HomeScreen(
     // the invisible root, so no button looks selected until the next navigation key.
     val focusHolder = remember { FocusRequester() }
 
-    val hasVideo = videoSources.isNotEmpty()
-
-    // Idle fade: with a video wallpaper and a timeout set, hide the UI after that long without input.
+    // Quiet mode: after that long without input the icons fade and leave the picture, with or without a clock.
     val resumedNow = rememberIsResumed()
-    LaunchedEffect(hasVideo, idleSeconds, resumedNow) {
+    LaunchedEffect(idleSeconds, resumedNow, menuOpen) {
         IdleState.idle = false
-        if (!hasVideo || idleSeconds <= 0 || !resumedNow) return@LaunchedEffect
+        if (idleSeconds <= 0 || !resumedNow || menuOpen) return@LaunchedEffect
         IdleState.poke()
         while (true) {
             delay(500)
@@ -325,13 +430,8 @@ private fun HomeScreen(
         }
     }
     DisposableEffect(Unit) { onDispose { IdleState.idle = false } }
-    val hidden = hasVideo && IdleState.idle
-    val motion = animationsEnabled(LocalContext.current)
-    val uiAlpha by animateFloatAsState(
-        if (hidden) 0f else 1f,
-        if (!motion) androidx.compose.animation.core.snap() else tween(if (hidden) 1_000 else 350),
-        label = "uiAlpha",
-    )
+    val hidden = IdleState.idle
+    val uiAlpha by animate(if (hidden) 0f else 1f, if (hidden) Motion.Slow else Motion.Standard)
 
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
@@ -351,450 +451,184 @@ private fun HomeScreen(
             } else false
         }.focusRequester(focusHolder).focusable(),
     ) {
-        if (hasVideo) {
-            // Opaque black underneath so nothing of the launcher's own gradient shows through while a
-            // video fades in or dissolves into the next one.
-            Box(Modifier.fillMaxSize().background(Color.Black))
-            VideoWallpaper(videoSources, videoSpeed, active = !pauseWhenActive || hidden, smooth = smoothPause)
-        } else {
-            WallpaperLayer(wallpaper)
-        }
+        if (idleClock) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - uiAlpha }) { QuietClock(now) }
+
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = uiAlpha }) {
-            // The whole middle of the screen is left to the wallpaper; scrims only protect text legibility.
-                // Soft shades behind the clock, buttons and credit line so white text stays readable on bright wallpapers.
-            Box(
-                Modifier.fillMaxWidth().height(220.dp).align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.50f), Color.Transparent))),
-            )
-            Box(
-                Modifier.fillMaxWidth().height(200.dp).align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.50f)))),
+            HomeShades()
+            Box(Modifier.fillMaxSize()) {
+            val stats = rememberStats(showStats)
+            HomeClock(
+                now, if (!showStats) null else if (stats == null) " " else "CPU ${stats.cpuPercent?.toString() ?: "--"}%   RAM ${stats.ramPercent}%",
+                topScale, Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 24.dp),
             )
 
-            Row(
-                Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 48.dp, vertical = 32.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        DateFormat.getTimeInstance(DateFormat.SHORT).format(now),
-                        fontSize = 44.sp * topScale, fontWeight = FontWeight.Light, color = Ui.TextPrimary, style = TextShadow,
-                    )
-                    Text(
-                        SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now),
-                        fontSize = 17.sp * topScale, color = Ui.TextPrimary.copy(alpha = 0.85f), style = TextShadow,
-                    )
-                    val stats = rememberStats(showStats)
-                    // The line always takes its space, so the rows beside it never move when the numbers arrive.
-                    if (showStats) Box(Modifier.padding(top = 4.dp).height(18.dp * topScale)) {
-                        if (stats != null) {
-                            Text(
-                                (if (stats.cpuPercent == null) "CPU --%    " else "CPU ${stats.cpuPercent}%    ") + "RAM ${stats.ramPercent}%",
-                                fontSize = 13.sp * topScale, color = Ui.TextPrimary.copy(alpha = 0.55f), style = TextShadow,
-                            )
-                        }
-                    }
-                }
-                if (status != null) {
-                    Pill(status, if (status == "Automation off") Ui.Warn else Ui.Good, Modifier.padding(end = 24.dp))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                    QuickAction("Wi-Fi", QuickIcons.Wifi, requesterFor("quick:Wi-Fi"), scale = topScale) { onQuick("Wi-Fi Settings") }
-                    QuickAction("Bluetooth", QuickIcons.Bluetooth, requesterFor("quick:Bluetooth"), scale = topScale) { onQuick("Bluetooth") }
-                    QuickAction("Screencast", QuickIcons.Cast, requesterFor("quick:Screencast"), scale = topScale) { onQuick("Screencast") }
-                    QuickAction("Settings", Icons.Filled.Settings, requesterFor("quick:Settings"), scale = topScale) { onQuick("Settings") }
-                QuickAction("Launcher settings", QuickIcons.Tune, requester = requesterFor("quick:Launcher settings"), scale = topScale, onClick = onSettings)
-                }
+            val links = rememberLinkStates()
+            QuickRow(Modifier.align(Alignment.TopEnd).padding(end = 48.dp, top = 34.dp).rowEnds(left = true), topScale) {
+                @Composable
+                fun quick(label: String, detail: String, icon: ImageVector, state: LinkState? = null, onClick: () -> Unit) =
+                    QuickAction(label, detail, icon, requesterFor("quick:$label"), Modifier.track("quick:$label"), topScale, focusedKey == "quick:$label", state, onClick)
+                quick("Wi-Fi", linkText(links.wifi), QuickIcons.Wifi, links.wifi) { onQuick("Wi-Fi Settings") }
+                quick("Bluetooth", linkText(links.bluetooth), QuickIcons.Bluetooth, links.bluetooth) { onQuick("Bluetooth") }
+                quick("Screencast", if (links.cast == LinkState.Off) "Needs Wi-Fi" else if (links.cast == LinkState.On) "Ready" else "Connected", QuickIcons.Cast, links.cast) { onQuick("Screencast") }
+                quick("Settings", "This projector", QuickIcons.Settings) { onQuick("Settings") }
+                quick("Launcher", "Bliss settings", QuickIcons.Tune, onClick = onSettings)
             }
 
-            Dock(apps, requesterFor, onApps, onEditDock, onOpenApp, if (hasVideo) null else wallpaper, dockScale, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
-            CreditLine(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
-        }
-    }
-}
-
-/** Compact app shelf along the bottom edge. Scrolls sideways with the D-pad or the mouse wheel. */
-@Composable
-private fun Dock(apps: List<AppEntry>, requesterFor: (String) -> FocusRequester, onApps: () -> Unit, onEdit: () -> Unit, onOpenApp: (AppEntry) -> Unit, backdrop: String?, scale: Float, modifier: Modifier) {
-    val listState = rememberLazyListState()
-    val zoom = Modifier
-    GlassPanel(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 48.dp, vertical = 16.dp),
-        shape = RoundedCornerShape(28.dp),
-        backdrop = backdrop,
-    ) {
-        LazyRow(
-            state = listState,
-            modifier = Modifier.fillMaxWidth().mouseScroll(listState, horizontal = true),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item("all-apps") {
-                DockActionTile(label = "All apps", icon = QuickIcons.Apps, requester = requesterFor("apps"), focusKey = "apps", onClick = onApps, modifier = zoom, scale = scale)
-            }
-            itemsIndexed(apps, key = { _, app -> app.packageName }) { _, app ->
-                DockTile(app, requesterFor("dock:${app.packageName}"), zoom, scale) { onOpenApp(app) }
-            }
-            item("edit") {
-                DockActionTile(
-                    label = if (apps.isEmpty()) "Add apps" else "Edit dock",
-                    icon = if (apps.isEmpty()) Icons.Filled.Add else Icons.Filled.Edit,
-                    requester = requesterFor("edit"),
-                    onClick = onEdit,
-                    modifier = zoom,
-                    scale = scale,
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun DockTile(app: AppEntry, requester: FocusRequester?, hover: Modifier = Modifier, scale: Float = 1f, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = hover.size(72.dp * scale).trackHomeFocus("dock:${app.packageName}").mouseClick(requester, onClick),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(16.dp)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.2f),
-        border = glassFocusBorder(16),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Ui.TextPrimary,
-            focusedContainerColor = Color.White.copy(alpha = 0.24f),
-            focusedContentColor = Color.White,
-        ),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Image(
-                bitmap = rememberAppIcon(app) ?: ImageBitmap(1, 1),
-                contentDescription = app.label,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(52.dp * scale),
+            Dock(
+                apps, focusedKey, requesterFor, { Modifier.track(it) }, onApps, onAddApps, onOpenApp, onAppMenu,
+                if (hasVideo) null else wallpaper, dockScale, Modifier.align(Alignment.BottomCenter).padding(bottom = 50.dp),
             )
+            }
+            Foot()
         }
     }
 }
 
-@Composable
-private fun QuickAction(label: String, icon: ImageVector, requester: FocusRequester? = null, scale: Float = 1f, onClick: () -> Unit) {
-    Box(Modifier.padding(horizontal = 8.dp).trackHomeFocus("quick:$label")) {
-        CircleButton(onClick = onClick, requester = requester, scale = scale) { Icon(icon, contentDescription = label, modifier = Modifier.size(28.dp * scale)) }
-    }
-}
+private fun linkText(state: LinkState) = when (state) { LinkState.Off -> "Off"; LinkState.On -> "On"; LinkState.Connected -> "Connected" }
 
-/** Every app in a large grid, over a darkened wallpaper. Back or the header returns home. */
-@OptIn(ExperimentalTvMaterial3Api::class)
+/** The large clock left on the picture once the icons have faded out. */
 @Composable
-private fun AllAppsScreen(apps: List<AppEntry>, wallpaper: String, videoSources: List<String>, videoSpeed: Float, menuOpen: Boolean, onOpenApp: (AppEntry) -> Unit, onAppMenu: (AppEntry) -> Unit, onClose: () -> Unit) {
-    val first = remember { FocusRequester() }
-    LaunchedEffect(apps.isNotEmpty()) {
-        if (apps.isNotEmpty()) {
-            androidx.compose.runtime.withFrameNanos { }
-            runCatching { first.requestFocus() }
-        }
-    }
+private fun QuietClock(now: Date) {
     Box(Modifier.fillMaxSize()) {
-        if (videoSources.isNotEmpty()) {
-            Box(Modifier.fillMaxSize().background(Color.Black))
-            VideoWallpaper(videoSources, videoSpeed)
-        } else {
-            WallpaperLayer(wallpaper)
+        Box(Modifier.fillMaxWidth().height(300.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Ui.Deep.copy(alpha = 0.60f)))))
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 48.dp, bottom = 36.dp)) {
+            Text(clockParts(LocalContext.current, now).first, fontSize = Type.Display * 1.34f, fontWeight = FontWeight.Light, color = Ui.TextPrimary, style = OnWallpaper, maxLines = 1)
+            Text(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now), fontSize = Type.Date, fontWeight = FontWeight.Medium, color = Ui.TextPrimary, style = OnWallpaper)
         }
-        // A very light even dim keeps white labels readable on a bright wallpaper (set DRAWER_DIM to 0 to remove).
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = DRAWER_DIM)))
-        Box(Modifier.fillMaxWidth().height(220.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.50f), Color.Transparent))))
-        Box(Modifier.fillMaxWidth().height(220.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.50f)))))
-        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 24.dp)) {
-            Surface(
-                onClick = onClose,
-                modifier = Modifier.mouseClick(onClick = onClose),
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color.Transparent,
-                    contentColor = Ui.TextPrimary,
-                    focusedContainerColor = Color.White.copy(alpha = 0.24f),
-                    focusedContentColor = Color.White,
-                ),
-                border = focusBorder(12),
-            ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.ArrowBack, "Back to home", modifier = Modifier.size(24.dp))
-                    Text("All apps", fontSize = 26.sp, fontWeight = FontWeight.Bold, style = TextShadow, modifier = Modifier.padding(start = 12.dp))
-                    Pill("${apps.size}", Ui.TextPrimary, Modifier.padding(start = 12.dp))
+    }
+}
+
+/** How far a top button has opened, for the row that moves its neighbours aside. */
+private class QuickOpen(val open: State<Float>) : ParentDataModifier { override fun Density.modifyParentData(parentData: Any?) = this@QuickOpen }
+
+/** The shape of a top button at [open], 0 to 1: a circle that becomes a pill towards the left. */
+private class QuickShape(private val open: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val round = size.height * 56f / 64f
+        val width = round + (size.width - round) * open
+        val inset = (size.height - round) / 2 * (1f - open)
+        return Outline.Rounded(RoundRect(size.width - width, inset, size.width, size.height - inset, CornerRadius((size.height - inset * 2) / 2)))
+    }
+}
+
+/**
+ * The top buttons, right aligned. A button is measured once, at its full width, when its name appears. From there everything
+ * moves while drawing: the button uncovers itself and the ones to its left slide aside, with no layout in between.
+ */
+@Composable
+private fun QuickRow(modifier: Modifier, scale: Float, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, _ ->
+        val opens = measurables.map { (it.parentData as QuickOpen).open }
+        val buttons = measurables.map { it.measure(Constraints()) }
+        val round = (56.dp * scale).toPx()
+        val gap = (14.dp * scale).roundToPx()
+        layout(buttons.sumOf { it.width } + gap * (buttons.size - 1), (64.dp * scale).roundToPx()) {
+            var x = 0
+            buttons.forEachIndexed { i, button ->
+                button.placeWithLayer(x, 0) {
+                    var free = 0f       // what the buttons on the right do not take up yet
+                    for (j in i + 1 until buttons.size) free += (buttons[j].width - round).coerceAtLeast(0f) * (1f - opens[j].value)
+                    translationX = free
                 }
+                x += button.width + gap
             }
-            if (apps.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    EmptyState(Icons.Filled.Info, "No apps to show", "Hidden applications can be restored under Launcher settings, Hidden apps.", Tone.Blue)
-                }
-            } else PagedAppGrid(apps, first, menuOpen, onOpenApp, onAppMenu, Modifier.weight(1f).fillMaxWidth())
         }
     }
 }
 
 /**
- * Sizes the tiles so a whole number of columns and rows exactly fills the space, so no row is ever cut in half.
- * Scrolling moves in whole rows only: the wheel steps one row, and a drag or a focus move that ends between
- * rows snaps to the nearest one.
+ * A round button that opens out into its name and state under the highlight. Off is dim, on has a hollow ring and
+ * connected a filled green dot, so the three read apart by shape as well as colour.
  */
-@OptIn(ExperimentalTvMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
-private fun PagedAppGrid(apps: List<AppEntry>, first: FocusRequester, menuOpen: Boolean, onOpenApp: (AppEntry) -> Unit, onAppMenu: (AppEntry) -> Unit, modifier: Modifier) {
-    val gridState = rememberLazyGridState()
-    val scope = rememberCoroutineScope()
-    // When the app menu closes, focus returns to the tile it was opened from (not to the header).
-    val requesters = remember { HashMap<String, FocusRequester>() }
-    var menuFrom by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(menuOpen) {
-        if (!menuOpen) menuFrom?.let { pkg -> kotlinx.coroutines.delay(60); runCatching { requesters[pkg]?.requestFocus() } }
-    }
-    BoxWithConstraints(modifier, contentAlignment = Alignment.TopCenter) {
-        val gap = 16.dp
-        val edge = 16.dp            // room inside the grid for the enlarged, outlined tile on every side
-        val cols = 6
-        val tileW = (maxWidth - edge * 2 - gap * (cols - 1)) / cols
-        val availH = maxHeight - edge * 2
-        val rows = 3
-        val tileH = (availH - gap * (rows - 1)) / rows
-        val viewportH = tileH * rows + gap * (rows - 1) + edge * 2
-        val totalRows = (apps.size + cols - 1) / cols
-        val maxTopRow = (totalRows - rows).coerceAtLeast(0)
-        val strideDp = tileH + gap
-        val stridePx = with(androidx.compose.ui.platform.LocalDensity.current) { strideDp.toPx() }
-
-        fun currentTopRow(): Int {
-            val r = gridState.firstVisibleItemIndex / cols
-            return (if (gridState.firstVisibleItemScrollOffset > stridePx / 2f) r + 1 else r).coerceIn(0, maxTopRow)
-        }
-        // Whenever the position rests between rows (after a drag, a flick or a focus move), settle on a whole row.
-        LaunchedEffect(gridState, cols, maxTopRow, stridePx) {
-            snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-                .debounce(180)
-                .collect { (index, offset) ->
-                    if (offset != 0 || index % cols != 0) gridState.animateScrollToItem(currentTopRow() * cols)
-                }
-        }
-        // Up and down move by whole rows: scroll first (when the target row is off screen), then focus the tile.
-        // Left to the focus search, a row that is not composed yet is skipped and focus jumps to the header.
-        var moveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-        fun moveRow(from: Int, dir: Int): Boolean {
-            val lastRow = totalRows - 1
-            val row = from / cols
-            val target = row + dir
-            if (target < 0 || target > lastRow) return false      // first row: let focus leave for the header
-            val targetIndex = minOf(target * cols + from % cols, apps.size - 1)
-            val top = currentTopRow()
-            val newTop = when {
-                target < top -> target
-                target > top + rows - 1 -> (target - rows + 1).coerceIn(0, maxTopRow)
-                else -> null
-            }
-            moveJob?.cancel()
-            if (newTop == null) {
-                // The target row is already on screen: move focus in the same frame, with no coroutine hop.
-                runCatching { requesters[apps[targetIndex].packageName]?.requestFocus() }
-                return true
-            }
-            moveJob = scope.launch {
-                gridState.animateScrollToItem(newTop * cols)
-                runCatching { requesters[apps[targetIndex].packageName]?.requestFocus() }
-            }
-            return true
-        }
-        val spec = remember(stridePx) { minimalBringIntoView(slackPx = stridePx * 0.2f) }
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(cols),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(gap),
-            contentPadding = PaddingValues(horizontal = edge, vertical = edge),
-            modifier = Modifier.fillMaxWidth().height(viewportH)
-                .mouseScroll(gridState, onWheel = { dir ->
-                    scope.launch { gridState.animateScrollToItem((currentTopRow() + dir).coerceIn(0, maxTopRow) * cols) }
-                }),
-        ) {
-            gridItemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
-                GridTile(app, tileH, if (index == 0) first.also { requesters[app.packageName] = it } else requesters.getOrPut(app.packageName) { FocusRequester() }, onLongClick = { menuFrom = app.packageName; onAppMenu(app) },
-                    keys = Modifier.onPreviewKeyEvent { e ->
-                        if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) false
-                        else when (e.key) {
-                            androidx.compose.ui.input.key.Key.DirectionUp -> moveRow(index, -1)
-                            androidx.compose.ui.input.key.Key.DirectionDown -> moveRow(index, 1)
-                            else -> false
+private fun QuickAction(label: String, detail: String, icon: ImageVector, requester: FocusRequester, modifier: Modifier, scale: Float, focused: Boolean, state: LinkState?, onClick: () -> Unit) {
+    val open = animate(if (focused) 1f else 0f, Motion.Quick)
+    val opening by remember { derivedStateOf { open.value > 0f } }
+    val named = focused || opening
+    Box(QuickOpen(open)) {
+        Plate(onClick, modifier, requester, shape = Shape.Pill, container = Ui.Glass.copy(alpha = 0.42f), outline = { QuickShape(open.value) }) {
+            Row(
+                Modifier.graphicsLayer { if (named) { clip = true; shape = QuickShape(open.value) } }.layout { measurable, _ ->
+                    val all = measurable.measure(Constraints())
+                    val round = (56.dp * scale).roundToPx()
+                    val rest = (14.dp * scale).toPx()       // beside the icon of a round button
+                    val side = (18.dp * scale).toPx()
+                    val width = if (named) all.width + (side * 2).roundToInt() else round
+                    val height = (64.dp * scale).roundToPx()
+                    layout(width, height) {
+                        all.placeWithLayer(0, (height - all.height) / 2) {
+                            val t = open.value
+                            translationX = (width - round) * (1f - t) + rest + (side - rest) * t
                         }
-                    }) { onOpenApp(app) }
+                    }
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    icon, contentDescription = "$label, $detail",
+                    tint = if (onPlate()) Ui.OnPlate else if (state == LinkState.Off) Ui.TextPrimary.copy(alpha = 0.55f) else Ui.TextPrimary,
+                    modifier = Modifier.size(28.dp * scale),
+                )
+                // Only composed while it shows, so the button is round for a mouse or a finger as well.
+                if (named) Column(Modifier.graphicsLayer { alpha = open.value }.padding(start = 14.dp * scale, end = 10.dp * scale)) {
+                    Text(label, fontSize = Type.Body * scale, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text(detail, fontSize = Type.Detail * scale, fontWeight = FontWeight.Medium, color = secondaryText(), maxLines = 1, softWrap = false)
+                }
             }
         }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun GridTile(app: AppEntry, height: androidx.compose.ui.unit.Dp, requester: FocusRequester?, onLongClick: () -> Unit, keys: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        onLongClick = onLongClick,
-        modifier = Modifier.fillMaxWidth().height(height).then(keys).mouseClick(requester, onClick, onLongClick),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(16.dp)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.12f),
-        border = glassFocusBorder(16),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Ui.TextPrimary,
-            focusedContainerColor = Color.White.copy(alpha = 0.24f),
-            focusedContentColor = Color.White,
-        ),
-    ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Image(bitmap = rememberAppIcon(app) ?: ImageBitmap(1, 1), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.weight(1f, fill = false).heightIn(max = height * 0.5f).aspectRatio(1f))
-            Text(
-                app.label,
-                modifier = Modifier.padding(top = 8.dp),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = Ui.TextPrimary,
-                style = StrongShadow,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
+        Box(Modifier.align(Alignment.CenterEnd).size(56.dp * scale).graphicsLayer { alpha = (1f - 2f * open.value).coerceAtLeast(0f) }) {
+            Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape))
+            if (state == LinkState.On || state == LinkState.Connected) Box(
+                Modifier.align(Alignment.TopEnd).offset(x = (-1).dp * scale, y = 1.dp * scale).size(14.dp * scale)
+                    .background(if (state == LinkState.Connected) Ui.Good else Ui.Glass, CircleShape)
+                    .border(2.5.dp * scale, if (state == LinkState.Connected) Ui.Glass else Ui.TextPrimary, CircleShape),
             )
         }
     }
 }
 
-/** Options for one app in All apps. Disabling is Android's own page: an app cannot silently disable another one. */
+/** The app shelf, centred and only as wide as its apps. */
 @Composable
-private fun AppMenu(app: AppEntry, onInfo: () -> Unit, onHide: () -> Unit, onDismiss: () -> Unit) {
-    androidx.activity.compose.BackHandler(onBack = onDismiss)
-    val firstRow = remember { FocusRequester() }
-    // Opened by holding select: ignore the rest of that press so it cannot activate a row.
-    remember { SelectKey.swallowUntilRelease() }
-    LaunchedEffect(Unit) { runCatching { firstRow.requestFocus() } }
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).pointerInput(Unit) { detectTapGestures { onDismiss() } },
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier.width(560.dp).background(Ui.BgTop, RoundedCornerShape(24.dp)).pointerInput(Unit) { detectTapGestures { } }.padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(bitmap = rememberAppIcon(app) ?: ImageBitmap(1, 1), contentDescription = null, modifier = Modifier.size(40.dp))
-                Text(app.label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ui.TextPrimary, modifier = Modifier.padding(start = 16.dp))
-            }
-            RowCard("App info", subtitle = "Force stop, clear data, uninstall, and disable where permitted",
-                modifier = Modifier.focusRequester(firstRow).padding(top = 8.dp)) { onInfo(); onDismiss() }
-            RowCard("Hide from All apps", subtitle = "Removes the app from this list. It can be restored under Launcher settings, Hidden apps") { onHide(); onDismiss() }
-            RowCard("Cancel", subtitle = "Close the menu") { onDismiss() }
-            Text("This launcher cannot disable applications directly. Android permits this only from the application's information page.", fontSize = 12.sp, color = Ui.TextSecondary, modifier = Modifier.padding(top = 8.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun DockActionTile(label: String, icon: ImageVector, requester: FocusRequester, focusKey: String = "edit", modifier: Modifier = Modifier, scale: Float = 1f, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.size(72.dp * scale).trackHomeFocus(focusKey).mouseClick(requester, onClick),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(16.dp)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.2f),
-        border = glassFocusBorder(16),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = Color.White.copy(alpha = 0.8f),
-            focusedContainerColor = Color.White.copy(alpha = 0.24f),
-            focusedContentColor = Color.White,
-        ),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label, modifier = Modifier.size(34.dp * scale)) }
-    }
-}
-
-/** Dialog: every installed app with a checkbox, at most [MAX_DOCK] ticked. Done saves, Cancel/Back discards. */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun DockPickerScreen(
-    apps: List<AppEntry>,
-    selected: List<String>,
-    wallpaper: String,
-    onNotice: (String) -> Unit,
-    onDone: (List<String>) -> Unit,
-    onCancel: () -> Unit,
+private fun Dock(
+    apps: List<AppEntry>, focusedKey: String, requesterFor: (String) -> FocusRequester, track: (String) -> Modifier,
+    onApps: () -> Unit, onAdd: () -> Unit, onOpenApp: (AppEntry) -> Unit, onAppMenu: (AppEntry, Rect) -> Unit,
+    backdrop: String?, scale: Float, modifier: Modifier,
 ) {
-    var draft by remember { mutableStateOf(selected) }
-    val first = remember { FocusRequester() }
-    LaunchedEffect(apps.isNotEmpty()) {
-        if (apps.isNotEmpty()) {
-            androidx.compose.runtime.withFrameNanos { }
-            runCatching { first.requestFocus() }
-        }
-    }
-    Box(Modifier.fillMaxSize()) {
-        WallpaperLayer(wallpaper)
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.7f)))
-        Column(
-            Modifier
-                .align(Alignment.Center)
-                .width(880.dp)
-                .fillMaxHeight(0.9f)
-                .background(Ui.BgTop.copy(alpha = 0.97f), RoundedCornerShape(28.dp))
-                .padding(24.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Choose dock apps", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Ui.TextPrimary)
-                    Text("Select up to $MAX_DOCK apps for the dock at the bottom of the home screen.", fontSize = 15.sp, color = Ui.TextSecondary)
-                }
-                Pill("${draft.size} / $MAX_DOCK", if (draft.size >= MAX_DOCK) Ui.Warn else Ui.Accent)
+    Box(modifier) {
+        GlassPanel(Modifier.matchParentSize(), Shape.Dock, backdrop) {}
+        Row(Modifier.rowEnds(left = true).padding(16.dp * scale), horizontalArrangement = Arrangement.spacedBy(12.dp * scale), verticalAlignment = Alignment.CenterVertically) {
+            DockTile("All apps", focusedKey == "apps", requesterFor("apps"), track("apps"), scale, onClick = onApps) {
+                Icon(QuickIcons.Apps, contentDescription = "All apps", modifier = Modifier.size(40.dp * scale))
             }
-            val pickerState = rememberLazyListState()
-            LazyColumn(
-                state = pickerState,
-                modifier = Modifier.weight(1f).padding(vertical = 16.dp).fadingEdges(pickerState).mouseScroll(pickerState),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
-                    val checked = app.packageName in draft
-                    RowCard(
-                        app.label,
-                        modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
-                        subtitle = app.packageName,
-                        leading = { Image(bitmap = rememberAppIcon(app) ?: ImageBitmap(1, 1), contentDescription = null, modifier = Modifier.size(40.dp)) },
-                        trailing = { Checkbox(checked) },
-                    ) {
-                        draft = when {
-                            checked -> draft - app.packageName
-                            draft.size >= MAX_DOCK -> {
-                                onNotice("The dock is full ($MAX_DOCK apps maximum). Please deselect one first.")
-                                draft
-                            }
-                            else -> draft + app.packageName
-                        }
+            Box(Modifier.width(1.dp).height(56.dp * scale).background(Color.White.copy(alpha = 0.2f)))
+            apps.forEach { app ->
+                androidx.compose.runtime.key(app.packageName) {
+                    val key = "dock:${app.packageName}"
+                    DockTile(app.label, focusedKey == key, requesterFor(key), track(key), scale, onLongClick = { onAppMenu(app, it) }, onClick = { onOpenApp(app) }) {
+                        Image(rememberAppIcon(app) ?: ImageBitmap(1, 1), contentDescription = app.label, modifier = Modifier.size(64.dp * scale))
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                DialogButton("Cancel", primary = false, onClick = onCancel)
-                Box(Modifier.width(14.dp))
-                DialogButton("Done", primary = true) { onDone(draft) }
+            if (apps.isEmpty()) DockTile("Add apps", focusedKey == "add", requesterFor("add"), track("add"), scale, onClick = onAdd) {
+                Icon(QuickIcons.Add, contentDescription = "Add apps", modifier = Modifier.size(40.dp * scale))
             }
         }
     }
 }
 
 @Composable
-internal fun Checkbox(checked: Boolean) {
-    Box(
-        Modifier
-            .size(30.dp)
-            .background(if (checked) Ui.Accent else Color.Transparent, RoundedCornerShape(8.dp))
-            .border(2.dp, if (checked) Ui.Accent else Ui.TextSecondary, RoundedCornerShape(8.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (checked) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = Color(0xFF06101F), modifier = Modifier.size(22.dp))
+private fun DockTile(label: String, focused: Boolean, requester: FocusRequester, track: Modifier, scale: Float, onLongClick: ((Rect) -> Unit)? = null, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val name = animate(if (focused) 1f else 0f)
+    val naming by remember { derivedStateOf { name.value > 0f } }
+    Box(Modifier.size(88.dp * scale).zIndex(if (focused) 1f else 0f).onGloballyPositioned { bounds = it.boundsInRoot() }) {
+        Plate(onClick, track.fillMaxSize(), requester, onLongClick?.let { { it(bounds) } }, shape = Shape.Tile, focusedScale = 1.18f) {
+            Box(Modifier.align(Alignment.Center)) { icon() }
+        }
+        if (focused || naming) Text(
+            label, fontSize = Type.Group, fontWeight = FontWeight.SemiBold, color = Ui.TextPrimary, style = OnWallpaper, maxLines = 1,
+            modifier = Modifier.align(Alignment.TopCenter).offset(y = (-54).dp - 8.dp * (scale - 1f)).wrapContentSize(unbounded = true)
+                .graphicsLayer { alpha = name.value; translationY = (1f - name.value) * 8.dp.toPx() },
+        )
     }
 }

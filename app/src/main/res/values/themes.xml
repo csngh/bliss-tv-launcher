@@ -1,6 +1,6 @@
 <resources>
     <style name="Theme.ProjectorLauncher" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF0A0F1C</item>
+        <item name="android:windowBackground">#FF12171F</item>
         <item name="android:windowShowWallpaper">false</item>
     </style>
 

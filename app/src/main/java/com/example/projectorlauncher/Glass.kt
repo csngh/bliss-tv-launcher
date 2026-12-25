@@ -23,7 +23,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -35,7 +34,7 @@ import kotlin.math.roundToInt
  */
 fun Modifier.glass(shape: Shape, tint: Float = 0.30f): Modifier = this
     .clip(shape)
-    .background(Color(0xFF0B1224).copy(alpha = tint))
+    .background(Ui.Glass.copy(alpha = tint))
     .drawWithContent {
         drawContent()
         drawOutline(shape.createOutline(size, layoutDirection, this), Color.White.copy(alpha = 0.14f), style = Stroke(1.dp.toPx()))
@@ -56,7 +55,8 @@ fun GlassPanel(
 ) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     val config = LocalConfiguration.current
-    val density = LocalDensity.current.density
+    // The real density, not the launcher's own scaled one: this is the size of the screen in pixels.
+    val density = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics.density
     val screen = IntSize((config.screenWidthDp * density).roundToInt(), (config.screenHeightDp * density).roundToInt())
     Box(modifier.onGloballyPositioned { origin = it.positionInWindow() }.glass(shape, tint)) {
         if (backdrop != null && Build.VERSION.SDK_INT >= 31 && screen.width > 0 && !LowMem.isLow(androidx.compose.ui.platform.LocalContext.current)) {
@@ -73,7 +73,7 @@ fun GlassPanel(
                 ) { WallpaperLayer(backdrop) }
             }
             // The tint goes above the blurred copy, otherwise a bright wallpaper washes the panel out.
-            Box(Modifier.matchParentSize().background(Color(0xFF0B1224).copy(alpha = tint)))
+            Box(Modifier.matchParentSize().background(Ui.Glass.copy(alpha = tint)))
         }
         content()
     }
