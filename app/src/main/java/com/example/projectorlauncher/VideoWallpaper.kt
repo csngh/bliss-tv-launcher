@@ -44,6 +44,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.projectorlauncher.smoothing.FrameBlender
+import com.example.projectorlauncher.smoothing.Move
+import com.example.projectorlauncher.smoothing.Smooth
 
 /**
  * Looping video wallpaper built from two stacked TextureViews and two muted players. While one plays,
@@ -67,10 +70,11 @@ class VideoLoop(
     private val resume: VideoStill.Frame? = null,
     /** The view that still shows that picture, or -1. It stays until this loop has drawn the same frame in the other one. */
     private val retained: Int = -1,
+    /** The visible part of the videos that are not 16:9. One that is missing shows its middle. */
+    private val parts: Map<String, VideoPart> = emptyMap(),
 ) {
     private var active = startActive      // whether the video should be moving
     private var rate = if (startActive) speed else 0f
-    private var rampTarget = rate
     private val handler = Handler(Looper.getMainLooper())
     private val players = arrayOfNulls<ExoPlayer>(2)
     private val held = intArrayOf(0, 0)
@@ -98,14 +102,50 @@ class VideoLoop(
 
     /** Width and height of the clip in each view, as it should look. */
     private val sizes = Array(2) { 0f to 0f }
+    /** The part of it that is visible. */
+    private fun part(slot: Int): VideoPart = parts[sources[held[slot]].toString()] ?: VideoCrop.middle(Math.round(sizes[slot].first), Math.round(sizes[slot].second))
     private val onLayout = android.view.View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> crop(views.indexOf(v)) }
     init { views.forEach { it.addOnLayoutChangeListener(onLayout) } }
+
+    /** Draws the frames of the players into the views. Null when this device cannot do it: the players then use the views directly. */
+    private var blender: FrameBlender? = FrameBlender({ slot, stamp -> drawn[slot].at(stamp) }, ::onFirstPicture, ::withoutBlender)
+
+    private fun connect(blender: FrameBlender) = views.forEachIndexed { slot, view ->
+        view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(texture: android.graphics.SurfaceTexture, width: Int, height: Int) = blender.attach(slot, texture)
+            override fun onSurfaceTextureSizeChanged(texture: android.graphics.SurfaceTexture, width: Int, height: Int) = blender.resized(slot)
+            override fun onSurfaceTextureDestroyed(texture: android.graphics.SurfaceTexture): Boolean { blender.detach(slot); return true }
+            override fun onSurfaceTextureUpdated(texture: android.graphics.SurfaceTexture) {}
+        }
+        view.surfaceTexture?.let { blender.attach(slot, it) }
+    }
+
+    private fun withoutBlender() {
+        val old = blender ?: return
+        blender = null
+        players.forEach { it?.clearVideoSurface() }
+        old.release()
+        views.forEach { it.surfaceTextureListener = null }
+        players.forEachIndexed { slot, p -> p?.setVideoTextureView(views[slot]); crop(slot) }
+    }
+
+    private fun onFirstPicture(slot: Int) {
+        if (released || slot != front || shown) return
+        shown = true
+        onShown(true)
+        if (retained < 0) pictureAnim.start(if (resume?.image != null) RESUME_FADE_MS else FADE_IN_MS, { views[slot].alpha = it }) { shownFully = true }
+        else pictureAnim.start(RESUME_FADE_MS, { views[TOP].alpha = if (slot == TOP) it else 1f - it }) { views[retained].alpha = 0f; shownFully = true }
+    }
 
     /** A TextureView stretches its picture to its own shape. This fills the view and cuts the edges instead, as still pictures do. */
     private fun crop(slot: Int) {
         val view = views[slot]
-        val (sx, sy) = cropScale(view.width.toFloat(), view.height.toFloat(), sizes[slot].first, sizes[slot].second) ?: return
-        view.setTransform(android.graphics.Matrix().apply { setScale(sx, sy, view.width / 2f, view.height / 2f) })
+        val part = part(slot)
+        val (w, h) = sizes[slot]
+        // The blender draws only the visible part into the view. A player on its own draws the whole video.
+        val c = (if (blender != null) VideoCrop.cover(view.width.toFloat(), view.height.toFloat(), w * part.w, h * part.h, VideoPart.WHOLE)
+            else VideoCrop.cover(view.width.toFloat(), view.height.toFloat(), w, h, part)) ?: return
+        view.setTransform(android.graphics.Matrix().apply { setScale(c.sx, c.sy); postTranslate(c.tx, c.ty) })
         view.invalidate()       // a video that stands still draws no further frame that would bring the new shape in
     }
 
@@ -124,7 +164,7 @@ class VideoLoop(
     private val drawn = Array(2) { Drawn() }
 
     /** While one clip dissolves into the next, or the video still slows down, there is no single frame to keep. */
-    val busy: Boolean get() = !released && (transitioning || (!active && rate > 0f))
+    val busy: Boolean get() = !released && (transitioning || (!active && rate > 0f) || blender?.settling(front) == true)
 
     /** The view that shows the picture now, or -1. */
     val visible: Int get() = if (released) -1 else if (!shown) retained else if (views[TOP].alpha >= 0.5f) TOP else 1 - TOP
@@ -139,11 +179,16 @@ class VideoLoop(
     fun frame(picture: Boolean = true): VideoStill.Frame? {
         if (!shown || released) return null
         val slot = if (views[TOP].alpha >= 0.5f) TOP else 1 - TOP      // during a dissolve, the one that shows more
-        val (w, h) = sizes[slot]
+        val part = part(slot)
+        val held = if (blender != null) part else VideoPart.WHOLE       // what the view holds
+        val w = sizes[slot].first * held.w; val h = sizes[slot].second * held.h
         if (w <= 0f || h <= 0f) return null
         val k = minOf(1f, STILL_WIDTH / w)
-        val image = if (!picture) null else (try { views[slot].getBitmap(Math.round(w * k), Math.round(h * k)) } catch (e: Throwable) { null } ?: return null)
-        return VideoStill.Frame(sources[held[slot]].toString(), position(slot), image?.asImageBitmap(), saturation, padded(slot))
+        val image = if (!picture) null else (try {
+            views[slot].getBitmap(maxOf(1, Math.round(w * k)), maxOf(1, Math.round(h * k)))?.let { if (blender == null) VideoThumbs.cut(it, part) else it }
+        } catch (e: Throwable) { null } ?: return null)
+        val key = sources[this.held[slot]].toString()
+        return VideoStill.Frame(key, position(slot), image?.asImageBitmap(), saturation, padded(slot), parts[key])
     }
 
     /**
@@ -163,7 +208,8 @@ class VideoLoop(
         }
         saturationMatrix.setSaturation(saturation.coerceAtLeast(0f))
         saturationPaint.colorFilter = ColorMatrixColorFilter(saturationMatrix)
-        views.forEach { it.setLayerPaint(saturationPaint) }
+        // The paint is the same object every time, so a view that waits for its next frame has to be told to draw again.
+        views.forEach { it.setLayerPaint(saturationPaint); it.invalidate() }
     }
 
     private fun fadeSaturation(target: Float, fullMs: Long) {
@@ -171,8 +217,9 @@ class VideoLoop(
         val from = saturation
         if (Math.abs(target - from) < 0.001f) return
         // The full-range time covers 100% to 25%; a reversal part-way takes only as long as the distance left.
-        val ms = (fullMs * Math.abs(target - from) / (1f - PAUSED_SATURATION)).toLong().coerceAtLeast(MIN_RAMP_MS)
-        colorAnim.start(ms, { saturation = from + (target - from) * easing.getInterpolation(it); applySaturation() })
+        val ms = (fullMs * Math.abs(target - from) / (1f - PAUSED_SATURATION)).toLong().coerceAtLeast(MIN_FADE_MS)
+        val eased = smooth      // with easing, the colour moves exactly as the video does
+        colorAnim.start(ms, { saturation = from + (target - from) * (if (eased) Smooth.curve(it) else easing.getInterpolation(it)); applySaturation() })
     }
 
     /** Changes how the video plays without starting it again. */
@@ -186,8 +233,7 @@ class VideoLoop(
         if (this.speed == speed) return
         this.speed = speed
         if (active && !suspended) {
-            rampGen++
-            handler.removeCallbacks(ramp)
+            endMove()
             rate = speed
         }
         // A video that is slowing down to a pause takes the new speed when it starts again.
@@ -200,6 +246,7 @@ class VideoLoop(
         // The view below may be opaque from the start, because the retained one covers it.
         views.forEachIndexed { i, v -> v.alpha = if (i == retained || (retained == TOP && i == front)) 1f else 0f }
         applySaturation()
+        blender?.let(::connect)
         // One decoder only. The second one is created shortly before a dissolve and released right after it,
         // which keeps memory and CPU low on small devices.
         players[front] = buildPlayer(front)
@@ -231,42 +278,41 @@ class VideoLoop(
         } else {
             load(front, nextOf(held[front]))
         }
-        p.setPlaybackSpeed(if (rate > 0f) rate else speed)
+        endMove()
+        rate = if (active) speed else 0f
+        p.setPlaybackSpeed(speed)
         p.playWhenReady = active
     }
 
     /**
-     * Pauses or resumes the wallpaper. Pausing is a short controlled slowdown to a cadence-based cutoff speed
-     * (the slowest speed at which a 24-30 fps source still looks like motion) followed by a real pause with
-     * playWhenReady. Resuming starts again at that cutoff and ramps up to the wallpaper speed. The speed
-     * parameter never creates intermediate frames; it only changes how long each source frame is held.
+     * Pauses or resumes the wallpaper. With easing the video slows down to a complete stop and starts again on the same
+     * curve, see the smoothing folder. The player only holds each frame for longer; the pictures in between come from [blender].
      */
     fun setActive(value: Boolean) {
         if (active == value || released) return
         active = value
         requestedAt = SystemClock.elapsedRealtime()
-        if (colorFade) fadeSaturation(if (value) 1f else PAUSED_SATURATION, if (value) RESATURATE_MS else PAUSE_MS)
+        // While one clip dissolves into the next, the slowdown waits for the end of that, and the colour with it.
+        if (value || !transitioning || !smooth) fadeColour()
         applyActive()
     }
 
-    private var rampFrom = 0f
-    private var rampStart = 0L
-    private var rampLength = 1L
-    private var pauseAtEnd = false
+    private fun fadeColour() {
+        if (colorFade) fadeSaturation(if (active) 1f else PAUSED_SATURATION, if (smooth) Smooth.MS else if (active) RESATURATE_MS else DESATURATE_MS)
+    }
+
     private var suspended = false
-    /** Bumped for every new ramp so a stale completion can never pause (or resume) a newer request. */
-    private var rampGen = 0
     private var requestedAt = 0L
     private var resumeAt = 0L
+    /** The change of speed that is going on. */
+    private var move: Move? = null
+    /** The picture follows the change of speed, frame by frame. Not while one clip dissolves into the next. */
+    private var following = false
 
-    /**
-     * Slowest useful moving speed for the clip: 1000 / (fps * MAX_FRAME_GAP_MS), clamped to 0.25..0.5.
-     * About 0.33x at 30 fps and 0.42x at 24 fps; [CUTOFF_UNKNOWN] when the frame rate is not known.
-     */
-    private fun cutoffSpeed(): Float {
-        val fps = players[front]?.videoFormat?.frameRate ?: return CUTOFF_UNKNOWN
-        if (fps <= 0f) return CUTOFF_UNKNOWN
-        return (1000f / (fps * MAX_FRAME_GAP_MS)).coerceIn(CUTOFF_MIN, CUTOFF_MAX)
+    private fun endMove() {
+        handler.removeCallbacks(drive)
+        move = null
+        blender?.plain(front)
     }
 
     /**
@@ -277,8 +323,8 @@ class VideoLoop(
     fun setHeld(value: Boolean) {
         if (suspended == value || released) return
         suspended = value
-        rampGen++
-        handler.removeCallbacks(ramp)
+        // A video that already stands still keeps its frame.
+        if (active || rate > 0f) endMove()
         if (value) {
             players.forEach { it?.playWhenReady = false; it?.setPlaybackSpeed(speed) }
             rate = if (active) speed else 0f
@@ -292,32 +338,35 @@ class VideoLoop(
 
     private fun applyActive() {
         if (suspended || transitioning) return  // suspended: applied on release; transitioning: after the dissolve
-        rampGen++
-        handler.removeCallbacks(ramp)
-        if (!smooth) {
-            // No easing: stop and start at once, at the chosen speed.
+        val p = players[front]
+        if (!smooth || !shown || p == null) {
+            // No easing, or nothing to see yet: stop and start at once, at the chosen speed.
+            endMove()
             rate = if (active) speed else 0f
-            players[front]?.setPlaybackSpeed(speed)
-            players[front]?.playWhenReady = active
+            p?.setPlaybackSpeed(speed)
+            p?.playWhenReady = active
             if (active) resumeAt = SystemClock.elapsedRealtime()
             return
         }
-        val cutoff = cutoffSpeed()
-        val p = players[front]
-        if (active) {
-            if (rate == speed) return
-            // A paused video restarts at the cutoff (or directly at full speed when that is slower).
-            val from = if (rate <= 0f) minOf(cutoff, speed) else rate
-            if (rate <= 0f) { p?.setPlaybackSpeed(from); resumeAt = SystemClock.elapsedRealtime() }
-            p?.playWhenReady = true
-            startRamp(from, speed, RESUME_MS, speed - cutoff, false)
-        } else {
-            if (rate <= 0f) return
-            // Stop from a higher speed than the resume start: the slow, sparse-frame tail is what looked laggy.
-            val stop = minOf(cutoff * PAUSE_STOP_FACTOR, speed)
-            if (rate <= stop) { pauseNow(); return }        // already slow enough: pause directly
-            startRamp(rate, stop, PAUSE_MS, speed - stop, true)
+        if (rate == (if (active) speed else 0f) && move == null) return
+        val now = System.nanoTime()
+        val b = blender
+        val interval = b?.interval(front)?.takeIf { it > 0 } ?: p.videoFormat?.frameRate?.takeIf { it > 0f }?.let { (1_000_000 / it).toLong() } ?: 41_667L
+        val shownNow = b?.shown(front) ?: -1L
+        // From a standstill, the frame on screen is where the picture has to go on. It is one frame behind the clock.
+        val clock = move?.clock(now) ?: if (rate <= 0f && shownNow >= 0) (shownNow + interval).toDouble() else p.currentPosition * 1000.0
+        val next = if (active) Smooth.start(now, rate, speed, clock) else {
+            val end = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration * 1000 - interval
+            Smooth.stop(now, rate, speed, clock, b?.latest(front)?.takeIf { it >= 0 } ?: clock.toLong(), interval, end)
         }
+        if (rate <= 0f) resumeAt = SystemClock.elapsedRealtime()
+        move = next
+        following = b != null
+        b?.move(front, next)
+        logTiming("${if (active) "start" else "stop"} from ${"%.2f".format(rate)}x over ${next.lengthMs.toLong()} ms")
+        handler.removeCallbacks(drive)
+        drive.run()
+        p.playWhenReady = true
     }
 
     /** Pause in place: keep the displayed frame, then restore the normal speed parameter while paused. */
@@ -329,39 +378,27 @@ class VideoLoop(
         logTiming("paused")
     }
 
-    private fun startRamp(from: Float, target: Float, fullMs: Long, span: Float, pause: Boolean) {
-        rate = from
-        rampFrom = from
-        rampTarget = target
-        pauseAtEnd = pause
-        rampStart = SystemClock.elapsedRealtime()
-        // Scale the full-range duration to the remaining speed distance, so a reversal is not slower than needed.
-        rampLength = maxOf(MIN_RAMP_MS, (fullMs * Math.abs(target - from) / span.coerceAtLeast(0.01f)).toLong())
-        logTiming("ramp ${if (pause) "down" else "up"} ${"%.2f".format(from)}x -> ${"%.2f".format(target)}x over ${rampLength} ms")
-        handler.post(ramp)
-    }
-
     private fun logTiming(what: String) {
         if (debuggable) Log.i("VideoRamp", "$what (+${SystemClock.elapsedRealtime() - requestedAt} ms after the request)")
     }
 
-    private val ramp = object : Runnable {
+    /** Keeps the player at the speed of [move], and close to the moment that the picture has reached. */
+    private val drive = object : Runnable {
         override fun run() {
+            val m = move ?: return
             if (released) return
-            val gen = rampGen
-            // Progress comes from the monotonic clock: a late callback samples the curve where it is now.
-            val t = ((SystemClock.elapsedRealtime() - rampStart).toFloat() / rampLength).coerceIn(0f, 1f)
-            // Slowing down brakes late (progress ~ t^2); starting up leaves the cutoff quickly (1-(1-t)^2).
-            val eased = if (active) 1f - (1f - t) * (1f - t) else t * t
-            rate = rampFrom + (rampTarget - rampFrom) * eased
-            val p = players[front]
-            if (t < 1f) {
-                p?.setPlaybackSpeed(rate)
-                handler.postDelayed(this, RAMP_TICK_MS)
+            val now = System.nanoTime()
+            rate = m.rate(now)
+            if (m.done(now)) {
+                move = null
+                if (m.to <= 0f) pauseNow() else { rate = m.to; players.forEach { it?.setPlaybackSpeed(rate) }; logTiming("at speed") }
                 return
             }
-            if (gen != rampGen) return
-            if (pauseAtEnd) pauseNow() else { rate = rampTarget; p?.setPlaybackSpeed(rate); logTiming("at speed") }
+            if (following) players[front]?.let {
+                val behind = ((m.clock(now) - it.currentPosition * 1000.0) / 1_000_000).toFloat()
+                it.setPlaybackSpeed((rate + behind * CATCH_UP).coerceIn(MIN_SPEED, rate + 0.3f))
+            } else players.forEach { it?.setPlaybackSpeed(maxOf(rate, MIN_SPEED)) }
+            handler.postDelayed(this, DRIVE_TICK_MS)
         }
     }
 
@@ -374,6 +411,8 @@ class VideoLoop(
         views.forEach { it.setLayerPaint(null); it.removeOnLayoutChangeListener(onLayout) }
         players.forEach { it?.release() }
         players.fill(null)
+        if (blender != null) views.forEach { it.surfaceTextureListener = null }
+        blender?.release()      // after the players, and before anything else may draw into the views
     }
 
     private fun nextOf(i: Int) = (i + 1) % sources.size
@@ -388,7 +427,7 @@ class VideoLoop(
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
                 repeatMode = Player.REPEAT_MODE_OFF
                 setPlaybackSpeed(speed)
-                setVideoTextureView(views[slot])
+                blender?.let { setVideoSurface(it.open(slot)) } ?: setVideoTextureView(views[slot])
                 val probe = if (debuggable) pacingProbe(slot) else null
                 setVideoFrameMetadataListener { time, release, format, mediaFormat ->
                     drawn[slot].add(release, time)
@@ -398,17 +437,12 @@ class VideoLoop(
                     override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
                         if (size.width <= 0 || size.height <= 0) return
                         sizes[slot] = size.width * size.pixelWidthHeightRatio to size.height.toFloat()
+                        part(slot).let { blender?.part(slot, it.x, it.y, it.w, it.h) }
                         crop(slot)
                     }
 
-                    override fun onRenderedFirstFrame() {
-                        if (slot == front && !shown) {
-                            shown = true
-                            onShown(true)
-                            if (retained < 0) pictureAnim.start(if (resume?.image != null) RESUME_FADE_MS else FADE_IN_MS, { views[slot].alpha = it }) { shownFully = true }
-                            else pictureAnim.start(RESUME_FADE_MS, { views[TOP].alpha = if (slot == TOP) it else 1f - it }) { views[retained].alpha = 0f; shownFully = true }
-                        }
-                    }
+                    // Otherwise the blender tells when the picture has reached the view.
+                    override fun onRenderedFirstFrame() { if (blender == null) onFirstPicture(slot) }
 
                     override fun onPlaybackStateChanged(state: Int) {
                         // Safety net if the cross-fade window was missed: switch to the standby, or cut.
@@ -452,6 +486,8 @@ class VideoLoop(
         val p = players[slot] ?: return
         held[slot] = index
         drawn[slot].clear()
+        part(slot).let { blender?.expect(slot, it.x, it.y, it.w, it.h) }
+        if (blender == null) crop(slot)
         p.setMediaItem(MediaItem.fromUri(sources[index]), from)
         p.playWhenReady = false
         p.prepare()
@@ -487,7 +523,14 @@ class VideoLoop(
         val outgoing = front
         val inPlayer = players[incoming] ?: return
         transitioning = true
-        inPlayer.setPlaybackSpeed(if (rate > 0f) rate else speed)   // carry the current (possibly mid-ramp) speed over
+        if (move != null) {
+            // Still starting up: both clips go on gaining speed together. Slowing down is taken up again after the dissolve.
+            blender?.plain(outgoing)
+            following = false
+            if (!active) { handler.removeCallbacks(drive); move = null }
+        }
+        if (rate <= 0f) rate = speed
+        inPlayer.setPlaybackSpeed(maxOf(rate, MIN_SPEED))
         inPlayer.playWhenReady = true
         val duration = fadeFor(((players[outgoing]?.duration?.takeIf { it != C.TIME_UNSET } ?: (CROSSFADE_MS * 3)) / speed).toLong())
         val top = views[TOP]
@@ -505,7 +548,7 @@ class VideoLoop(
         players[outgoing] = null
         transitioning = false
         errors = 0          // a clip played to its end, so earlier failures no longer count
-        if (!active) applyActive()
+        if (!active) { fadeColour(); applyActive() }
     }
 
     private fun onError(slot: Int, error: PlaybackException) {
@@ -546,17 +589,14 @@ class VideoLoop(
         private const val TAG = "VideoLoop"
         private const val TOP = 1
         private const val STILL_WIDTH = 1920f
-        private const val PAUSE_MS = 2_200L         // full-range slowdown
-        private const val PAUSE_STOP_FACTOR = 1.15f  // the pause lands at cutoff x this
-        private const val RESUME_MS = 600L
+        private const val DESATURATE_MS = 2_200L     // without easing
         const val PAUSED_SATURATION = 0.25f   // colour left while paused: 25% of full
-        private const val RESATURATE_MS = 2_000L     // colour returns slowly after the video starts again
-        private const val MIN_RAMP_MS = 150L
-        private const val MAX_FRAME_GAP_MS = 100f   // longest gap between distinct frames that still reads as motion
-        private const val CUTOFF_MIN = 0.25f
-        private const val CUTOFF_MAX = 0.50f
-        private const val CUTOFF_UNKNOWN = 0.4f
-        private const val RAMP_TICK_MS = 40L
+        private const val RESATURATE_MS = 2_000L
+        private const val MIN_FADE_MS = 150L
+        private const val DRIVE_TICK_MS = 40L
+        /** A player that is a tenth of a second behind plays 0.3x faster. */
+        private const val CATCH_UP = 3f
+        private const val MIN_SPEED = 0.02f          // the player takes no speed of zero
         /** How long before a dissolve the second decoder is created, so it is ready with its first frame. */
         private const val LEAD_MS = 3_000L
         private const val HARD_CUT_MS = 150L
@@ -566,25 +606,20 @@ class VideoLoop(
     }
 }
 
-/** How much to scale a picture that was stretched over a view, so that it covers the view in its own shape. */
-internal fun cropScale(viewW: Float, viewH: Float, w: Float, h: Float): Pair<Float, Float>? {
-    if (viewW <= 0f || viewH <= 0f || w <= 0f || h <= 0f) return null
-    val k = maxOf(viewW / w, viewH / h)
-    return w * k / viewW to h * k / viewH
-}
-
 /**
  * The last frame of the video wallpaper. It stands in for the video wherever no decoder runs, and until one has started again,
  * so the picture never jumps or goes dark on the way from one screen to another.
  */
 object VideoStill {
     /** [rough] means that the image may be a few rows out of place, see [exact]. */
-    class Frame(val key: String, val position: Long, val image: ImageBitmap?, val saturation: Float, val rough: Boolean = false)
+    class Frame(val key: String, val position: Long, val image: ImageBitmap?, val saturation: Float, val rough: Boolean = false, val part: VideoPart? = null)
 
     internal var live: VideoLoop? = null
     var frame by mutableStateOf<Frame?>(null); private set
 
-    fun of(sources: List<String>): Frame? = frame?.takeIf { it.key in sources }
+    /** A picture that shows another part of the video than [parts] say now is of no use. Its place in the video still is. */
+    fun of(sources: List<String>, parts: Map<String, VideoPart>): Frame? =
+        frame?.takeIf { it.key in sources }?.let { if (it.image == null || it.part == parts[it.key]) it else Frame(it.key, it.position, null, it.saturation) }
     /** The frame on screen now. */
     suspend fun take(context: Context): ImageBitmap? = live?.frame()?.let { if (it.rough) exact(context, it) ?: it.image else it.image }
 
@@ -597,17 +632,18 @@ object VideoStill {
         frame = f
         if (f.rough && f.image != null) scope.launch {
             val image = exact(context, f)
-            if (image != null && frame === f) frame = Frame(f.key, f.position, image, f.saturation)
+            if (image != null && frame === f) frame = Frame(f.key, f.position, image, f.saturation, part = f.part)
         }
     }
     /** Gives the memory of the picture back, and still knows where the video was. */
-    fun drop() { frame = frame?.let { if (it.image == null) it else VideoStill.Frame(it.key, it.position, null, it.saturation) } }
+    fun drop() { frame = frame?.let { if (it.image == null) it else VideoStill.Frame(it.key, it.position, null, it.saturation, part = it.part) } }
 }
 
 /** The kept frame of [sources], or their first one while there is none. */
 @Composable
 fun VideoStillLayer(sources: List<String>, modifier: Modifier = Modifier.fillMaxSize()) {
-    val kept = VideoStill.of(sources)
+    val context = LocalContext.current
+    val kept = VideoStill.of(sources, VideoParts.of(context, sources))
     val first = rememberVideoFrame(if (kept?.image == null) kept?.key ?: sources.firstOrNull() else null, full = true, at = kept?.position ?: 0L)
     val image = kept?.image ?: first ?: return
     val faded = kept != null && kept.saturation < 0.999f
@@ -639,13 +675,19 @@ fun VideoWallpaper(sources: List<String>, speed: Float = 1f, active: Boolean = t
     LaunchedEffect(playing) { covered = false; if (playing) { delay(700); covered = true; if (low) VideoStill.drop() } }
     // The view that keeps showing the last frame after its decoder is gone.
     val retained = remember { intArrayOf(-1) }
+    val parts = VideoParts.of(context, sources)
+    val before = remember { arrayOf(parts) }
     var decoding by remember { mutableStateOf(live) }
     LaunchedEffect(live) {
-        if (!live) kotlinx.coroutines.withTimeoutOrNull(4_000) { while (loopRef?.busy == true) delay(50) }
+        if (!live) kotlinx.coroutines.withTimeoutOrNull(5_000) { while (loopRef?.busy == true) delay(50) }
         decoding = live
     }
-    DisposableEffect(running, decoding, sources, attempt) {
-        val loop = if (running && decoding) VideoLoop(context, views, sources.map(Uri::parse), speed, currentActive, smooth, colorFade, { ok -> failed = !ok; playing = ok }, VideoStill.of(sources), if (VideoStill.of(sources) != null) retained[0] else -1).also { it.start() } else null
+    DisposableEffect(running, decoding, sources, parts, attempt) {
+        val still = VideoStill.of(sources, parts)
+        // Another part of the video was chosen: the view that kept its picture shows the old one, so it goes at once.
+        if (still != null && before[0][still.key] != parts[still.key]) { retained[0] = -1; views.forEach { it.alpha = 0f } }
+        before[0] = parts
+        val loop = if (running && decoding) VideoLoop(context, views, sources.map(Uri::parse), speed, currentActive, smooth, colorFade, { ok -> failed = !ok; playing = ok }, still, if (still != null) retained[0] else -1, parts).also { it.start() } else null
         loopRef = loop
         // Only a video that plays here keeps the screen on, not its still picture behind the other screens.
         views.forEach { it.keepScreenOn = loop != null }

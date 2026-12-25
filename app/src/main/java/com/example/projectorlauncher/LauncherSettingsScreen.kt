@@ -108,6 +108,7 @@ internal fun LauncherSettingsScreen(
     var target by rememberSaveable { mutableStateOf("") }           // the button being edited
     var confirm by remember { mutableStateOf<ConfirmSpec?>(null) }
     var preview by remember { mutableStateOf<WallpaperChoice?>(null) }
+    var cropping by remember { mutableStateOf<VideoItem?>(null) }
 
     // Raised whenever the launcher comes back from a system page, to read the permissions again.
     var refresh by remember { mutableIntStateOf(0) }
@@ -165,7 +166,7 @@ internal fun LauncherSettingsScreen(
     LaunchedEffect(Unit) { withFrameNanos { }; if (sub == null) runCatching { rail.getValue(section).requestFocus() } }
     LaunchedEffect(sub) { if (sub != null) { withFrameNanos { }; withFrameNanos { }; runCatching { first.requestFocus() } } }
     // The focused row can disappear, for example when a hidden app is shown again. The page then starts over at its first row.
-    val covered = preview != null || confirm != null || sub == SubPage.PLAYBACK
+    val covered = preview != null || cropping != null || confirm != null || sub == SubPage.PLAYBACK
     LaunchedEffect(railFocused, pageFocused, covered) {
         if (railFocused || pageFocused || covered) return@LaunchedEffect
         delay(200)
@@ -222,7 +223,7 @@ internal fun LauncherSettingsScreen(
                         SubPage.DIAGNOSTICS -> DiagnosticsPage(focus)
                         else -> when (section) {
                             Section.HOME -> HomePage(prefs, wallpaper, walls, dockApps, focus)
-                            Section.WALLPAPER -> WallpaperPage(walls, wallpaper, focus, onOpen = { open(it) }, onPreview = { choice, from -> openedFrom = from; preview = choice })
+                            Section.WALLPAPER -> WallpaperPage(walls, wallpaper, focus, onOpen = { open(it) }, onPreview = { choice, from -> openedFrom = from; preview = choice }, onCrop = { openedFrom = it.key; cropping = it })
                             Section.APPS -> AppsPage(apps, dockApps, hiddenApps, onHiddenApps, onArrangeDock, focus)
                             Section.BUTTONS -> ButtonsPage(prefs, focus) { label -> if (label == "Screencast") open(SubPage.SCREENCAST, label) else { target = label; open(SubPage.TARGET, label) } }
                             Section.STARTUP -> StartupPage(prefs, permissions, focus, ::openPermission, onNotice) { open(SubPage.STOCK) }
@@ -239,6 +240,14 @@ internal fun LauncherSettingsScreen(
                 preview = null
                 scope.launch { withFrameNanos { }; runCatching { focus.opener(openedFrom).requestFocus() } }
             }
+        }
+        cropping?.let { video ->
+            fun close() {
+                cropping = null
+                // The tile may have moved to the front, and is there again only after the gallery has followed it.
+                scope.launch { repeat(8) { withFrameNanos { }; if (it > 0 && runCatching { focus.opener(openedFrom).requestFocus() }.isSuccess) return@launch } }
+            }
+            VideoCropScreen(video, onUse = { walls.use(video, it); close() }, onClose = { close() })
         }
         Appear(confirm) { it, progress, closing -> ConfirmDialog(it, progress, closing) { confirm = null } }
     }

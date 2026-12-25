@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import java.io.File
 
@@ -20,19 +23,16 @@ class VideoItem(
     val width: Int,
     val height: Int,
     val fps: Float = 0f,
+    /** False when the picture is too large for the decoders of this device. */
+    val playable: Boolean = true,
 ) {
-    /** Landscape only. */
-    val landscape: Boolean get() = width > height && height > 0
-    /** Same shape as the screen, so it fills it with no stretching, cropping or black bars. */
-    fun fitsScreen(screenAspect: Float): Boolean =
-        landscape && Math.abs(width.toFloat() / height - screenAspect) / screenAspect <= VideoLibrary.ASPECT_TOLERANCE
+    /** Another shape than the screen: only a part of it can be seen, and that part is chosen before it is used. */
+    val needsCrop: Boolean get() = VideoCrop.needed(width, height)
     /** 59.94 fps files count as 60. A rate that is not known (Android 8 never tells it) is not held against a file. */
     val is60: Boolean get() = fps <= 0f || fps >= 59f
-    /** More pixels than the screen has: heavy to decode, and a small device can run out of memory. */
-    fun tooLarge(screenW: Int, screenH: Int): Boolean = width.toLong() * height > screenW.toLong() * screenH * 1.05
     val key: String get() = uri.toString()
     val tooLong: Boolean get() = durationMs > VideoLibrary.MAX_MS + VideoLibrary.GRACE_MS
-    val unreadable: Boolean get() = durationMs <= 0
+    val unreadable: Boolean get() = durationMs <= 0 || width <= 0 || height <= 0
 }
 
 /**
@@ -43,7 +43,6 @@ class VideoItem(
 object VideoLibrary {
     const val MAX_MS = 120_000L
     const val GRACE_MS = 600L
-    const val ASPECT_TOLERANCE = 0.02f
     const val APP_FOLDER = ""
     private const val MEDIA = "media:"
     private val EXTENSIONS = setOf("mp4", "m4v", "mov", "mkv", "webm", "3gp")
@@ -54,19 +53,7 @@ object VideoLibrary {
     fun hasPermission(context: Context) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    /** Wallpaper videos are 16:9, whatever size the screen reports: a bar or a notch must not change which videos are allowed. */
-    const val VIDEO_ASPECT = 16f / 9f
-
-    /** The largest wallpaper size allowed: the screen's, but never smaller than 1920x1080, in the 16:9 shape. */
-    fun screenSize(context: Context): Pair<Int, Int> {
-        val m = context.resources.displayMetrics
-        val w = maxOf(maxOf(m.widthPixels, m.heightPixels), 1920)
-        return w to Math.round(w / VIDEO_ASPECT)
-    }
-
-    fun screenAspect(@Suppress("UNUSED_PARAMETER") context: Context): Float = VIDEO_ASPECT
-
-    class Probe(val width: Int, val height: Int, val fps: Float)
+    class Probe(val width: Int, val height: Int, val fps: Float, val playable: Boolean = true)
 
     private val probeCache = java.util.concurrent.ConcurrentHashMap<String, Probe>()
 
@@ -86,18 +73,39 @@ object VideoLibrary {
             var w = meta(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt().takeIf { it > 0 } ?: fallbackW
             var h = meta(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt().takeIf { it > 0 } ?: fallbackH
             val rot = meta(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION).toInt()
+            val playable = (w <= 1920 && h <= 1088) || decodes(context, uri)
             if (rot == 90 || rot == 270) { val t = w; w = h; h = t }
             val frames = if (Build.VERSION.SDK_INT >= 28) meta(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT) else 0L
             val dur = if (durationMs > 0) durationMs else meta(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
             val fps = if (frames > 0 && dur > 0) frames * 1000f / dur
             else r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toFloatOrNull() ?: 0f
-            Probe(w, h, fps)
+            Probe(w, h, fps, playable)
         } catch (e: Exception) {
             Probe(fallbackW, fallbackH, 0f)
         } finally {
             r.release()
         }
     }
+
+    /** Whether a hardware decoder takes a picture of this size. When that cannot be told, the video is simply tried. */
+    private fun decodes(context: Context, uri: Uri): Boolean {
+        val file = android.media.MediaExtractor()
+        return try {
+            file.setDataSource(context, uri, null)
+            val format = (0 until file.trackCount).map { file.getTrackFormat(it) }.firstOrNull { it.getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return true
+            val mime = format.getString(android.media.MediaFormat.KEY_MIME)!!
+            val w = format.getInteger(android.media.MediaFormat.KEY_WIDTH); val h = format.getInteger(android.media.MediaFormat.KEY_HEIGHT)
+            // The player also has other ways to play Dolby Vision.
+            if (mime == "video/dolby-vision") return true
+            android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { c ->
+                !c.isEncoder && hardware(c) && c.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
+                    c.getCapabilitiesForType(mime).videoCapabilities?.isSizeSupported(w, h) == true
+            }
+        } catch (e: Exception) { true } finally { file.release() }
+    }
+
+    private fun hardware(c: android.media.MediaCodecInfo): Boolean =
+        if (Build.VERSION.SDK_INT >= 29) c.isHardwareAccelerated else !c.name.startsWith("OMX.google.") && !c.name.startsWith("c2.android.")
 
     fun appDir(context: Context): File? = context.getExternalFilesDir("videos")?.also { it.mkdirs() }
 
@@ -166,7 +174,7 @@ object VideoLibrary {
                 val pr = probe(context, uri, c.getInt(4), c.getInt(5), c.getLong(2), c.getLong(3))
                 items += VideoItem(
                     name = c.getString(1) ?: "video", uri = uri,
-                    durationMs = c.getLong(2), sizeBytes = c.getLong(3), width = pr.width, height = pr.height, fps = pr.fps,
+                    durationMs = c.getLong(2), sizeBytes = c.getLong(3), width = pr.width, height = pr.height, fps = pr.fps, playable = pr.playable,
                 )
             }
         }
@@ -184,9 +192,28 @@ object VideoLibrary {
                 r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             } catch (e: Exception) { 0L } finally { r.release() }
             val pr = probe(context, uri, 0, 0, dur, f.length())
-            VideoItem(f.name, uri, dur, f.length(), pr.width, pr.height, pr.fps)
+            VideoItem(f.name, uri, dur, f.length(), pr.width, pr.height, pr.fps, pr.playable)
         }
     }
+}
+
+/** The visible part chosen for each video that is not 16:9. A video without an entry shows its middle. */
+object VideoParts {
+    /** Null until something changes: the stored values are read from the preferences. */
+    private var changed by mutableStateOf<Map<String, VideoPart>?>(null)
+    private fun all(context: Context) = changed ?: Prefs(context).videoParts
+
+    fun of(context: Context, key: String): VideoPart? = all(context)[key]
+    fun of(context: Context, keys: List<String>): Map<String, VideoPart> { val all = all(context); return if (all.isEmpty()) all else all.filterKeys { it in keys } }
+
+    fun set(context: Context, key: String, part: VideoPart) {
+        val next = LinkedHashMap(all(context)).apply { remove(key); put(key, part) }
+        // Files come and go: only the latest choices are kept.
+        while (next.size > MOST) next.remove(next.keys.first())
+        Prefs(context).videoParts = next
+        changed = next
+    }
+    private const val MOST = 300
 }
 
 /** Opens the file manager to pick one file of [type], skipping empty placeholder handlers. */

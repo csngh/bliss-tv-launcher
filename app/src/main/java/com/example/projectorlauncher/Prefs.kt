@@ -85,6 +85,11 @@ class Prefs(context: Context) {
         get() = (sp.getString("video_sources", "") ?: "").split('\n').filter { it.isNotBlank() }
         set(v) = sp.edit().putString("video_sources", v.joinToString("\n")).apply()
 
+    /** The visible part of each video that is not 16:9, by its URI. Use [VideoParts], which the screens follow. */
+    var videoParts: Map<String, VideoPart>
+        get() = VideoCrop.read(sp.getString("video_crops", "") ?: "")
+        set(v) = sp.edit().putString("video_crops", VideoCrop.write(v)).apply()
+
     var showStats: Boolean
         get() = sp.getBoolean("show_stats", true)
         set(v) = sp.edit().putBoolean("show_stats", v).apply()

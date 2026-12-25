@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
+import com.example.projectorlauncher.smoothing.Smooth
 import kotlinx.coroutines.delay
 
 private val VIDEO_SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -79,9 +80,9 @@ private enum class Demo { SPEED, PAUSE, EASE, COLOUR, STILL, ONLY_60 }
 
 /** What the video does while the icons come and go, in milliseconds. The slowdown and the start take as long as on the home screen. */
 private object Story {
-    val ends = longArrayOf(1_800, 4_000, 6_400, 7_100, 9_000)
+    val ends = LongArray(5) { (it + 1) * Smooth.MS }
     const val ICONS_IN = 700L
-    const val LENGTH = 9_000L
+    const val LENGTH = 5 * Smooth.MS
 
     fun phase(t: Long) = ends.indexOfFirst { t < it }.coerceAtLeast(0)
 
@@ -93,7 +94,7 @@ private object Story {
         if (p == 2) return 0f
         val from = ends[p - 1]
         val u = (t - from).toFloat() / (ends[p] - from)
-        return if (p == 1) { if (eases) 1f - 0.6f * u * u else 0f } else { if (eases) 0.4f + 0.6f * (1f - (1f - u) * (1f - u)) else 1f }
+        return if (p == 1) { if (eases) 1f - Smooth.curve(u) else 0f } else { if (eases) Smooth.curve(u) else 1f }
     }
 }
 

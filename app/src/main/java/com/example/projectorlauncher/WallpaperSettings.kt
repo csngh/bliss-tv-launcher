@@ -74,9 +74,6 @@ internal class WallpaperState(private val context: Context, private val prefs: P
     var useStill: (String) -> Unit = {}
     var explain: (Blocked) -> Unit = {}
 
-    private val shape = VideoLibrary.screenAspect(context)
-    val largest = VideoLibrary.screenSize(context)
-
     /** True when the home screen shows video now. */
     val playing get() = videosOn && selected.isNotEmpty()
     val folderBlocked get() = folder.isNotEmpty() && !VideoLibrary.hasPermission(context)
@@ -89,9 +86,10 @@ internal class WallpaperState(private val context: Context, private val prefs: P
         return when {
             v.unreadable -> Blocked("Unable to read this file", "Unable to read this video. Please choose another one.", QuickIcons.Blocked)
             v.tooLong -> Blocked("Too long: $seconds seconds", "This video lasts $seconds seconds. Please choose one of ${VideoLibrary.MAX_MS / 1000} seconds or less.", QuickIcons.TooLong)
-            !v.landscape -> Blocked("Not landscape", "This video is $size, which is not landscape. Please choose a 16:9 landscape video.", QuickIcons.Blocked)
-            !v.fitsScreen(shape) -> Blocked("Not 16:9: $size", "This video is $size, which is not 16:9. Please choose a video such as 1920x1080.", QuickIcons.Blocked)
-            v.tooLarge(largest.first, largest.second) -> Blocked("Too large: $size", "This video is larger than ${largest.first}x${largest.second}, so it cannot play smoothly. Please convert it to a smaller size.", QuickIcons.Blocked)
+            v.needsCrop && !VideoCrop.ENABLED ->
+                if (v.width <= v.height) Blocked("Not landscape", "This video is $size, which is not landscape. Please choose a 16:9 landscape video.", QuickIcons.Blocked)
+                else Blocked("Not 16:9: $size", "This video is $size, which is not 16:9. Please choose a video such as 1920x1080.", QuickIcons.Blocked)
+            !v.playable -> Blocked("Too large: $size", "This device cannot play a video of $size. Please choose a smaller one.", QuickIcons.Blocked)
             limit && !v.is60 -> Blocked("Below 60 fps", "This video runs at ${"%.0f".format(v.fps)} fps, and only videos of 60 fps and above are allowed now. This can be changed in Playback.", QuickIcons.Blocked)
             else -> null
         }
@@ -99,14 +97,19 @@ internal class WallpaperState(private val context: Context, private val prefs: P
 
     val usable get() = videos.orEmpty().filter { blocked(it) == null }
 
-    /** The videos to list. When nothing is usable, every file is shown with its reason instead of an empty list. */
+    /** The video chosen or let go last, until the gallery has moved along with it. */
+    var moved: String? = null
+
+    /** The videos to list, the chosen ones first and in the order they play. When nothing is usable, every file is shown with its reason instead of an empty list. */
     fun shown(): List<VideoItem> {
         val all = videos.orEmpty()
-        return when (filter) {
+        val list = when (filter) {
             0 -> usable.ifEmpty { all }
             1 -> all.filter { it.key in selected }
-            else -> all.sortedBy { blocked(it) != null }
+            else -> all
         }
+        val order = selected.withIndex().associate { (i, key) -> key to i }
+        return list.sortedBy { order[it.key] ?: if (blocked(it) == null) order.size else order.size + 1 }
     }
 
     fun setVideos(on: Boolean) { videosOn = on; prefs.videoEnabled = on }
@@ -114,9 +117,14 @@ internal class WallpaperState(private val context: Context, private val prefs: P
 
     /** OK on a video: use it, or stop using it. While videos are off, OK on a chosen one switches them on again. */
     fun toggle(v: VideoItem) {
+        moved = v.key
         if (v.key in selected && videosOn) select(selected - v.key)
         else { select(selected + v.key); setVideos(true) }
     }
+
+    /** OK on this video asks first which part of it is visible. */
+    fun asksForPart(v: VideoItem) = v.needsCrop && v.key !in selected
+    fun use(v: VideoItem, part: VideoPart) { moved = v.key; VideoParts.set(context, v.key, part); select(selected + v.key); setVideos(true) }
 
     fun limitTo60(on: Boolean) { only60 = on; prefs.videoOnly60 = on; prune() }
 
@@ -201,7 +209,7 @@ internal fun rememberWallpaperState(prefs: Prefs, wallpaper: String, active: Boo
 }
 
 @Composable
-internal fun WallpaperPage(walls: WallpaperState, wallpaper: String, focus: PageFocus, onOpen: (SubPage) -> Unit, onPreview: (WallpaperChoice, String) -> Unit) {
+internal fun WallpaperPage(walls: WallpaperState, wallpaper: String, focus: PageFocus, onOpen: (SubPage) -> Unit, onPreview: (WallpaperChoice, String) -> Unit, onCrop: (VideoItem) -> Unit) {
     val blurb = when {
         walls.playing && walls.selected.size == 1 -> "One video plays"
         walls.playing -> "${walls.selected.size} videos play in turn"
@@ -223,17 +231,17 @@ internal fun WallpaperPage(walls: WallpaperState, wallpaper: String, focus: Page
             when {
                 all == null -> EmptyState(QuickIcons.Movie, "Reading videos", walls.folderLabel)
                 walls.folderBlocked -> EmptyState(QuickIcons.Lock, "Access to videos is not allowed", "Please select Change folder and allow access.")
-                all.isEmpty() -> EmptyState(QuickIcons.Movie, "No videos yet", "Choose a folder that holds landscape videos of 2 minutes or less.")
+                all.isEmpty() -> EmptyState(QuickIcons.Movie, "No videos yet", if (VideoCrop.ENABLED) "Choose a folder that holds videos of 2 minutes or less." else "Choose a folder that holds landscape videos of 2 minutes or less.")
                 list.isEmpty() -> EmptyState(QuickIcons.Movie, "No video is selected", "To see the other videos, select More and change what is shown.")
-                else -> Gallery(list, { it.key }) { _, v ->
+                else -> Gallery(list, { it.key }, follow = { walls.moved.also { walls.moved = null } }) { _, v ->
                     val blocked = walls.blocked(v)
                     val on = v.key in walls.selected
                     val name = v.name.substringBeforeLast('.')
                     WallpaperTile(
-                        name, blocked?.short ?: "${(v.durationMs + 500) / 1000} seconds", 217, 122, rememberVideoThumb(v), requester = focus.opener(v.key),
-                        blocked = blocked, chosen = on, active = walls.videosOn,
+                        name, blocked?.short ?: "${(v.durationMs + 500) / 1000} seconds${if (v.needsCrop) ", ${v.width}x${v.height}" else ""}", 217, 122, rememberVideoThumb(v), requester = focus.opener(v.key),
+                        blocked = blocked, chosen = on, active = walls.videosOn, fps = v.fps, crop = blocked == null && v.needsCrop,
                         onHold = if (v.unreadable) null else { { onPreview(WallpaperChoice(name, v.key, wallpaper), v.key) } },
-                    ) { if (blocked != null) walls.explain(blocked) else walls.toggle(v) }
+                    ) { if (blocked != null) walls.explain(blocked) else if (walls.asksForPart(v)) onCrop(v) else walls.toggle(v) }
                 }
             }
         }
@@ -265,8 +273,14 @@ private fun stillName(walls: WallpaperState, key: String): String =
 
 /** A row of tiles that scrolls sideways. It reaches 8 beyond the page column at both sides, for the frame under the highlight. */
 @Composable
-private fun <T> Gallery(items: List<T>, key: (T) -> Any, tile: @Composable (Int, T) -> Unit) {
+private fun <T> Gallery(items: List<T>, key: (T) -> Any, follow: () -> Any? = { null }, tile: @Composable (Int, T) -> Unit) {
     val state = rememberLazyListState()
+    // A tile that changes its place stays in view. Up to three are shown before it, so that it is seen among its new neighbours.
+    LaunchedEffect(items.map(key)) {
+        val moved = follow() ?: return@LaunchedEffect
+        val at = items.indexOfFirst { key(it) == moved }
+        if (at >= 0) state.scrollToItem(maxOf(0, at - 3))
+    }
     val wider = Modifier.layout { measurable, constraints ->
         val side = 8.dp.roundToPx()
         val row = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + 2 * side, maxWidth = constraints.maxWidth + 2 * side))
@@ -281,7 +295,7 @@ private fun <T> Gallery(items: List<T>, key: (T) -> Any, tile: @Composable (Int,
 @Composable
 private fun WallpaperTile(
     name: String, detail: String?, width: Int, height: Int, thumb: ImageBitmap?, requester: FocusRequester,
-    brush: androidx.compose.ui.graphics.Brush? = null, blocked: Blocked? = null, chosen: Boolean = false, active: Boolean = true,
+    brush: androidx.compose.ui.graphics.Brush? = null, blocked: Blocked? = null, chosen: Boolean = false, active: Boolean = true, fps: Float = 0f, crop: Boolean = false,
     onHold: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     Plate(onClick, Modifier.width((width + 16).dp), requester, onHold, shape = Shape.Sheet) {
@@ -292,10 +306,28 @@ private fun WallpaperTile(
                 if (blocked != null) Icon(blocked.icon, contentDescription = null, tint = Ui.Warn, modifier = Modifier.align(Alignment.Center).size(38.dp))
                 Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.10f), Shape.Container))
                 if (chosen) ChosenBadge(active)
+                if (fps > 0f) FrameRateBadge(fps)
+                if (crop) CropBadge()
             }
             Text(name, fontSize = Type.Label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, top = 6.dp))
             if (detail != null) Text(detail, fontSize = Type.Detail, color = if (blocked != null && !onPlate()) Ui.Warn else secondaryText(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
         }
+    }
+}
+
+/** Shown on every video, also on those that cannot be selected. A rate that is not known has no badge. */
+@Composable
+private fun BoxScope.FrameRateBadge(fps: Float) {
+    Box(Modifier.align(Alignment.BottomStart).padding(10.dp).height(28.dp).background(Ui.Deep.copy(alpha = 0.85f), Shape.Pill).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        Text("${"%.0f".format(fps)} fps", fontSize = Type.Detail, fontWeight = FontWeight.SemiBold, color = Ui.TextPrimary, maxLines = 1)
+    }
+}
+
+/** On a video of another shape than the screen, of which only a part is visible. */
+@Composable
+private fun BoxScope.CropBadge() {
+    Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(28.dp).background(Ui.Deep.copy(alpha = 0.85f), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(QuickIcons.Crop, contentDescription = "Only a part is visible", tint = Ui.TextPrimary, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -341,6 +373,6 @@ internal fun VideoListPage(walls: WallpaperState, focus: PageFocus, onConfirm: (
         item("refresh") { RowCard("Read the folders again", subtitle = "After copying new videos or pictures", trailing = { ActionTag("Refresh") }) { walls.videos = null; walls.tick++ } }
         item("folder") { RowCard("Video folder", subtitle = walls.folderLabel, icon = QuickIcons.Folder, trailing = { ActionTag("Change") }) { walls.changeFolder() } }
         if (walls.folder.isNotEmpty()) item("own") { RowCard("Use the folder of Bliss", subtitle = "Needs no permission", trailing = { ActionTag("Use") }) { walls.useFolder(VideoLibrary.APP_FOLDER) } }
-        item("rule") { InfoCard("A video must be landscape 16:9, such as 1920x1080, last 2 minutes or less, and be no larger than ${walls.largest.first}x${walls.largest.second}.") }
+        item("rule") { InfoCard(if (!VideoCrop.ENABLED) "A video must be landscape 16:9, such as 1920x1080, and last 2 minutes or less." else "A video can have any size and shape, and must last 2 minutes or less. If it is not 16:9, you choose which part is visible. Select all uses the middle.") }
     }
 }

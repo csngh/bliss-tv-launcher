@@ -19,8 +19,8 @@ android {
         applicationId = "com.example.projectorlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 90
-        versionName = "9.12"
+        versionCode = 91
+        versionName = "9.13"
     }
 
     signingConfigs {

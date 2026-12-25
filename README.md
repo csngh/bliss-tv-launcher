@@ -10,7 +10,7 @@ Made to be used from the couch, with nothing but a remote.
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Remote friendly](https://img.shields.io/badge/Remote-friendly-5C7CFA?style=flat-square)
 ![Lightweight](https://img.shields.io/badge/Lightweight-1%20GB%20RAM-FF8FAB?style=flat-square)
-![Version](https://img.shields.io/badge/Version-9.12-F4B860?style=flat-square)
+![Version](https://img.shields.io/badge/Version-9.13-F4B860?style=flat-square)
 
 <img src="docs/screenshots/home-live.gif" width="100%" alt="Bliss Launcher home screen with a macOS-style video wallpaper">
 
