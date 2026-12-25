@@ -4,8 +4,7 @@
 
 # Bliss Launcher
 
-**macOS-style video wallpaper for projectors and Android TV.**<br>
-A calm, beautiful home screen that moves gently behind your apps.<br>
+**A calm, beautiful home screen for projectors and Android TV, with macOS-style video wallpaper.**<br>
 Made to be used from the couch, with nothing but a remote.
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)
